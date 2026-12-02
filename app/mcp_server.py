@@ -12,6 +12,7 @@ from app.db import (
     get_schema,
     validate_readonly_sql,
 )
+from app.rag import retrieve_relevant_schema
 
 mcp = MCPServer("text-to-sql-agent")
 
@@ -55,7 +56,7 @@ def ask_database(question: str, max_attempts: int = 3) -> dict:
 
     settings = get_settings()
     try:
-        schema = get_schema(settings.database_url)
+        schema = retrieve_relevant_schema(cleaned, get_schema(settings.database_url))
         return run_sql_agent(
             cleaned,
             schema,

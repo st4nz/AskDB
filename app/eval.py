@@ -10,6 +10,7 @@ import psycopg
 from app.agent import generate_sql, run_sql_agent
 from app.config import get_settings
 from app.db import execute_readonly_query, get_schema, validate_readonly_sql
+from app.rag import retrieve_relevant_schema
 
 
 DEFAULT_CASES_PATH = Path(__file__).resolve().parent.parent / "evals" / "cases.json"
@@ -66,7 +67,7 @@ def run_eval_suite(
         try:
             outcome = run_sql_agent(
                 case["question"],
-                db_schema,
+                retrieve_relevant_schema(case["question"], db_schema),
                 cfg,
                 execute_fn=executor,
                 validate_fn=validate_fn,

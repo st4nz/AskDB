@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.agent import generate_sql, run_sql_agent
 from app.config import get_settings
 from app.db import execute_readonly_query, get_column_samples, get_schema, validate_readonly_sql
+from app.rag import retrieve_relevant_schema
 
 app = FastAPI(title="Text-to-SQL Agent")
 
@@ -27,7 +28,7 @@ def query(request: QueryRequest):
 
     try:
         settings = get_settings()
-        schema = get_schema(settings.database_url)
+        schema = retrieve_relevant_schema(question, get_schema(settings.database_url))
         result = run_sql_agent(
             question,
             schema,
