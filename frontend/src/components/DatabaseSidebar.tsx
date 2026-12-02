@@ -8,6 +8,7 @@ interface Props {
   schemaLoading: boolean;
   history: HistoryEntry[];
   onRefreshSchema: () => void;
+  onOpenTableTab: (table: SchemaTable) => void;
   onSelectTableSql: (table: SchemaTable) => void;
   onInsertIdentifier: (identifier: string) => void;
   onSampleColumn: (table: SchemaTable, columnName: string) => Promise<unknown[]>;
@@ -21,6 +22,7 @@ export function DatabaseSidebar({
   schemaLoading,
   history,
   onRefreshSchema,
+  onOpenTableTab,
   onSelectTableSql,
   onInsertIdentifier,
   onSampleColumn,
@@ -105,8 +107,17 @@ export function DatabaseSidebar({
                   <button
                     type="button"
                     className="icon-btn"
-                    title={`Preview ${table.fullName}`}
-                    aria-label={`Preview ${table.fullName}`}
+                    title={`View table rows: ${table.fullName}`}
+                    aria-label={`View table rows: ${table.fullName}`}
+                    onClick={() => onOpenTableTab(table)}
+                  >
+                    <Table2 size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={`Preview in SQL editor: ${table.fullName}`}
+                    aria-label={`Preview in SQL editor: ${table.fullName}`}
                     onClick={() => onSelectTableSql(table)}
                   >
                     <Play size={12} />

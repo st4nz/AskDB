@@ -5,7 +5,7 @@ import { AgentPanel } from "./components/AgentPanel";
 import { DatabaseSidebar } from "./components/DatabaseSidebar";
 import { SqlWorkspace } from "./components/SqlWorkspace";
 import { parseSchemaText } from "./schemaParser";
-import type { ChatMessage, HistoryEntry, QueryResult, SchemaTable, SqlTab } from "./types";
+import type { ChatMessage, HistoryEntry, QueryResult, SchemaTable, WorkspaceTab } from "./types";
 
 const HISTORY_KEY = "text2sql_ide_history_v1";
 
@@ -22,8 +22,8 @@ export function App() {
   const [schemaLoading, setSchemaLoading] = useState(true);
   const [schemaError, setSchemaError] = useState<string | null>(null);
 
-  const [tabs, setTabs] = useState<SqlTab[]>([
-    { id: "tab-1", title: "query-1.sql", sql: "SELECT * FROM public.users LIMIT 25" },
+  const [tabs, setTabs] = useState<WorkspaceTab[]>([
+    { id: "tab-1", kind: "sql", title: "query-1.sql", sql: "SELECT * FROM public.users LIMIT 25" },
   ]);
   const [activeTabId, setActiveTabId] = useState("tab-1");
   const [result, setResult] = useState<QueryResult | null>(null);
@@ -71,11 +71,56 @@ export function App() {
 
   const updateActiveSql = useCallback(
     (newSql: string) => {
-      setTabs((prev) =>
-        prev.map((t) => (t.id === activeTabId ? { ...t, sql: newSql } : t)),
-      );
+      setTabs((prev) => {
+        const active = prev.find((t) => t.id === activeTabId);
+        if (active?.kind === "sql") {
+          return prev.map((t) => (t.id === activeTabId ? { ...t, sql: newSql } : t));
+        }
+        const firstSql = prev.find((t) => t.kind === "sql");
+        if (firstSql) {
+          setActiveTabId(firstSql.id);
+          return prev.map((t) => (t.id === firstSql.id ? { ...t, sql: newSql } : t));
+        }
+        const newTab: WorkspaceTab = {
+          id: `tab-${Date.now()}`,
+          kind: "sql",
+          title: `query-${prev.length + 1}.sql`,
+          sql: newSql,
+        };
+        setActiveTabId(newTab.id);
+        return [...prev, newTab];
+      });
     },
     [activeTabId],
+  );
+
+  const openTableTab = useCallback(
+    (table: SchemaTable) => {
+      const existing = tabs.find((t) => t.kind === "table" && t.table.fullName === table.fullName);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return;
+      }
+      const id = `tbl-${table.fullName}`;
+      setTabs((prev) => [...prev, { id, kind: "table", title: table.fullName, table }]);
+      setActiveTabId(id);
+    },
+    [tabs],
+  );
+
+  const openTableInSql = useCallback(
+    (table: SchemaTable) => {
+      const sqlText = `SELECT * FROM ${table.fullName} LIMIT 50`;
+      const newTab: WorkspaceTab = {
+        id: `tab-${Date.now()}`,
+        kind: "sql",
+        title: `${table.name}.sql`,
+        sql: sqlText,
+      };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveTabId(newTab.id);
+    },
+    [],
   );
 
   const handleRunSql = useCallback(
@@ -217,13 +262,15 @@ export function App() {
                 schemaLoading={schemaLoading}
                 history={history}
                 onRefreshSchema={loadSchema}
+                onOpenTableTab={openTableTab}
                 onSelectTableSql={(table) => {
                   const previewSql = `SELECT * FROM ${table.fullName} LIMIT 50`;
                   updateActiveSql(previewSql);
                   handleRunSql(previewSql);
                 }}
                 onInsertIdentifier={(ident) => {
-                  const current = tabs.find((t) => t.id === activeTabId)?.sql ?? "";
+                  const active = tabs.find((t) => t.id === activeTabId);
+                  const current = active?.kind === "sql" ? active.sql : "";
                   const sep = current && !current.endsWith(" ") && !current.endsWith("\n") ? " " : "";
                   updateActiveSql(current + sep + ident);
                 }}
@@ -255,9 +302,9 @@ export function App() {
           onResizeStart={() => startDrag("horiz")}
           onSelectTab={setActiveTabId}
           onAddTab={() => {
-            const idx = tabs.length + 1;
+            const idx = tabs.filter((t) => t.kind === "sql").length + 1;
             const id = `tab-${Date.now()}`;
-            setTabs((prev) => [...prev, { id, title: `query-${idx}.sql`, sql: "" }]);
+            setTabs((prev) => [...prev, { id, kind: "sql", title: `query-${idx}.sql`, sql: "" }]);
             setActiveTabId(id);
           }}
           onCloseTab={(id) => {
@@ -271,6 +318,7 @@ export function App() {
           }}
           onChangeSql={updateActiveSql}
           onRunSql={handleRunSql}
+          onOpenTableInSql={openTableInSql}
         />
 
         {showRight && (

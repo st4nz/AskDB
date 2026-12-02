@@ -42,11 +42,28 @@ export interface ChatMessage {
   rowCount?: number;
 }
 
-export interface SqlTab {
-  id: string;
-  title: string;
-  sql: string;
+export interface TablePageResult {
+  table: string;
+  page: number;
+  page_size: number;
+  total_rows: number;
+  columns: string[];
+  rows: unknown[][];
 }
+
+export type WorkspaceTab =
+  | {
+      id: string;
+      kind: "sql";
+      title: string;
+      sql: string;
+    }
+  | {
+      id: string;
+      kind: "table";
+      title: string;
+      table: SchemaTable;
+    };
 
 export interface HistoryEntry {
   id: string;

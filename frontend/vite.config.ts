@@ -9,6 +9,7 @@ export default defineConfig({
       "/query": "http://127.0.0.1:8000",
       "/sql": "http://127.0.0.1:8000",
       "/sample": "http://127.0.0.1:8000",
+      "/table": "http://127.0.0.1:8000",
       "/schema": "http://127.0.0.1:8000",
       "/health": "http://127.0.0.1:8000",
     },

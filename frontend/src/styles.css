@@ -484,6 +484,15 @@ select {
   background: var(--surface);
 }
 
+.table-viewer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+}
+
 .results-head {
   display: flex;
   align-items: center;

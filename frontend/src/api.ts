@@ -1,4 +1,4 @@
-import type { QueryResult } from "./types";
+import type { QueryResult, TablePageResult } from "./types";
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -41,4 +41,18 @@ export function sampleColumn(
   limit = 5,
 ): Promise<{ table: string; column: string; samples: unknown[] }> {
   return postJson("/sample", { table, column, schema_name: schemaName, limit });
+}
+
+export function fetchTableRows(
+  table: string,
+  schemaName = "public",
+  page = 1,
+  pageSize = 50,
+): Promise<TablePageResult> {
+  return postJson<TablePageResult>("/table", {
+    table,
+    schema_name: schemaName,
+    page,
+    page_size: pageSize,
+  });
 }
