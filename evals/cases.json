@@ -1,0 +1,35 @@
+[
+  {
+    "id": "count_users",
+    "question": "return only the total number of users",
+    "expected_rows": [[2]],
+    "ordered": false
+  },
+  {
+    "id": "count_orders",
+    "question": "return only the total number of orders",
+    "expected_rows": [[3]],
+    "ordered": false
+  },
+  {
+    "id": "total_revenue",
+    "question": "return only the sum of order amount across all orders",
+    "expected_rows": [[168.5]],
+    "ordered": false
+  },
+  {
+    "id": "spend_per_user_ordered",
+    "question": "total amount spent per user email, ordered highest first",
+    "expected_rows": [
+      ["bob@example.com", 99.0],
+      ["alice@example.com", 69.5]
+    ],
+    "ordered": true
+  },
+  {
+    "id": "alice_order_count",
+    "question": "return only how many orders alice@example.com placed",
+    "expected_rows": [[2]],
+    "ordered": false
+  }
+]
