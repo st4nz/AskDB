@@ -6,198 +6,1001 @@
   <title>Text-to-SQL Agent</title>
   <style>
     :root {
-      --bg: #0f172a;
-      --panel: #1e293b;
-      --border: #334155;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
+      --bg: #0b0d10;
+      --bg-sidebar: #101318;
+      --surface: #151921;
+      --surface-elevated: #1b212c;
+      --border: #252c3a;
+      --border-strong: #364155;
+      --text: #eef2f7;
+      --text-secondary: #a2adbf;
+      --text-muted: #7f8ca3;
       --accent: #38bdf8;
-      --accent-ink: #082f49;
-      --ok: #22c55e;
+      --accent-hover: #5cc9fa;
+      --accent-ink: #071e2b;
+      --accent-tint: rgba(56, 189, 248, 0.12);
+      --ok: #34d399;
+      --ok-tint: rgba(52, 211, 153, 0.12);
       --err: #f87171;
+      --err-tint: rgba(248, 113, 113, 0.12);
+      --sans: "IBM Plex Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
     }
+
     * { box-sizing: border-box; }
-    body {
+
+    ::selection {
+      background: var(--accent-tint);
+      color: var(--text);
+    }
+
+    html, body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 0;
+      min-height: 100%;
       background: var(--bg);
       color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    main { max-width: 960px; margin: 0 auto; padding: 28px 18px 48px; }
-    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
-    h1 { font-size: 1.35rem; margin: 0; }
-    .pill { font-size: 0.78rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
-    .card {
-      background: var(--panel);
+
+    button, input, textarea, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 56px 1fr;
+      grid-template-columns: 290px 1fr;
+      min-height: 100vh;
+    }
+
+    .topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 20px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand svg { color: var(--accent); flex-shrink: 0; }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+    .status-badge[data-state="ok"] .status-dot { background: var(--ok); }
+    .status-badge[data-state="busy"] .status-dot { background: var(--accent); }
+    .status-badge[data-state="err"] .status-dot { background: var(--err); }
+
+    .sidebar {
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      overflow-y: auto;
+      max-height: calc(100vh - 56px);
+    }
+
+    .side-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .side-section-head h2 {
+      margin: 0;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      letter-spacing: 0.01em;
+    }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+    }
+    .btn-ghost:hover {
+      background: var(--surface-elevated);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .history-item {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      transition: background 150ms ease, border-color 150ms ease;
+    }
+    .history-item:hover {
+      background: var(--surface);
+      border-color: var(--border);
+    }
+    .history-item.active {
+      background: var(--surface-elevated);
+      border-color: var(--border-strong);
+    }
+    .history-q {
+      display: block;
+      font-size: 0.84rem;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .history-meta {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .schema-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .schema-table {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      padding: 9px 10px;
+    }
+
+    .schema-table-name {
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: transparent;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+      text-align: left;
+    }
+    .schema-table-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    .schema-cols {
+      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .schema-col {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .schema-col:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .workspace {
+      padding: 22px 26px 40px;
+      max-width: 1080px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .composer {
+      background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 16px;
-      margin-bottom: 14px;
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
     }
-    form { display: flex; gap: 10px; }
-    input[type="text"] {
+
+    .composer-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+
+    .composer textarea {
       flex: 1;
-      padding: 11px 13px;
+      resize: none;
+      min-height: 44px;
+      max-height: 140px;
+      padding: 10px 12px;
       border-radius: 8px;
       border: 1px solid var(--border);
-      background: #0b1220;
+      background: var(--bg);
       color: var(--text);
-      font-size: 0.98rem;
+      caret-color: var(--accent);
+      font-size: 0.96rem;
+      line-height: 1.45;
     }
-    button {
-      padding: 10px 16px;
+    .composer textarea::placeholder { color: var(--text-muted); }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 44px;
+      padding: 0 18px;
       border: 0;
       border-radius: 8px;
       background: var(--accent);
       color: var(--accent-ink);
       font-weight: 600;
+      font-size: 0.9rem;
       cursor: pointer;
+      white-space: nowrap;
+      transition: background 150ms ease, opacity 150ms ease;
     }
-    button.secondary {
-      background: transparent;
-      color: var(--text);
-      border: 1px solid var(--border);
-      font-weight: 500;
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.55; cursor: wait; }
+
+    .composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 10px;
     }
-    button:disabled { opacity: 0.6; cursor: wait; }
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
     .chip {
-      font-size: 0.8rem;
-      padding: 5px 10px;
+      padding: 4px 10px;
       border-radius: 999px;
-      background: #0b1220;
-      color: var(--text);
       border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+    }
+    .chip:hover {
+      border-color: var(--accent);
+      color: var(--text);
+      background: var(--accent-tint);
+    }
+
+    .kbd-hint {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    .surface-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .empty-state {
+      padding: 28px 20px;
+      text-align: left;
+      max-width: 68ch;
+    }
+    .empty-state h2 {
+      margin: 0 0 6px;
+      font-size: 1.22rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .empty-state p {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 0.92rem;
+    }
+
+    .error-banner {
+      border-color: rgba(248, 113, 113, 0.4);
+      background: var(--err-tint);
+      padding: 14px 16px;
+      border-radius: 10px;
+      border-style: solid;
+      border-width: 1px;
+    }
+    .error-banner strong { color: var(--err); display: block; font-size: 0.9rem; }
+    .error-banner p { margin: 4px 0 0; color: var(--text); font-size: 0.88rem; }
+
+    .skeleton-line {
+      height: 14px;
+      border-radius: 6px;
+      background: linear-gradient(90deg, var(--surface-elevated) 25%, #232a38 50%, var(--surface-elevated) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.3s infinite linear;
+    }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .answer-section {
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .answer-heading {
+      margin: 0 0 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .answer-copy {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--text);
+      max-width: 72ch;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 16px 0 12px;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .toolbar-left h2 {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .segmented button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+      font-weight: 500;
       cursor: pointer;
     }
-    .chip:hover { border-color: var(--accent); }
-    .meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
-    .error { color: var(--err); font-size: 0.92rem; }
-    pre {
-      margin: 8px 0 0;
-      padding: 12px;
-      background: #0b1220;
+    .segmented button[aria-pressed="true"] {
+      background: var(--surface-elevated);
+      color: var(--text);
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 150ms ease, color 150ms ease;
+    }
+    .btn-outline:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 360px;
       border: 1px solid var(--border);
       border-radius: 8px;
-      overflow-x: auto;
-      font-size: 0.84rem;
+      background: var(--bg);
     }
-    .table-wrap { overflow-x: auto; margin-top: 10px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--accent); cursor: pointer; user-select: none; }
-    .row-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .hidden { display: none; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+      font-variant-numeric: tabular-nums;
+    }
+    thead th {
+      position: sticky;
+      top: 0;
+      background: var(--surface-elevated);
+      color: var(--text-secondary);
+      font-weight: 600;
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      white-space: nowrap;
+      user-select: none;
+    }
+    thead th:hover { color: var(--text); }
+    thead th.num, tbody td.num { text-align: right; }
+
+    tbody td {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text);
+    }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: rgba(255, 255, 255, 0.025); }
+    .null-val { color: var(--text-muted); font-family: var(--mono); font-size: 0.78rem; }
+
+    .chart-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      padding: 14px;
+    }
+    .chart-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      font-size: 0.82rem;
+      color: var(--text-secondary);
+    }
+    .chart-controls select {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      color: var(--text);
+      font-size: 0.8rem;
+    }
+    .chart-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .chart-row {
+      display: grid;
+      grid-template-columns: minmax(110px, 190px) 1fr auto;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.82rem;
+    }
+    .chart-label {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chart-track {
+      height: 18px;
+      border-radius: 4px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .chart-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 4px;
+      transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .chart-val {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      min-width: 56px;
+      text-align: right;
+    }
+
+    .sql-block {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .sql-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .sql-head span {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    pre.sql-code {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.5;
+      color: var(--text);
+      overflow-x: auto;
+    }
+    .telemetry-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .telemetry-pill {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hidden { display: none !important; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .skeleton-line { animation: none; }
+      .chart-fill, .btn-primary, .btn-ghost, .btn-outline, .chip, .history-item { transition: none; }
+    }
+
+    @media (max-width: 880px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+        grid-template-rows: 56px auto 1fr;
+      }
+      .sidebar {
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        max-height: 260px;
+      }
+      .workspace { padding: 16px; }
+      .chart-row { grid-template-columns: 100px 1fr auto; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Text-to-SQL Agent</h1>
-      <div style="display:flex; gap:8px; align-items:center;">
-        <button id="toggle-schema" type="button" class="secondary">Schema</button>
-        <span id="status-pill" class="pill">Ready</span>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+          <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+          <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+        </svg>
+        <h1>Text-to-SQL Agent</h1>
+      </div>
+      <div class="topbar-right">
+        <span id="status-badge" class="status-badge" data-state="idle">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-text">Ready</span>
+        </span>
       </div>
     </header>
 
-    <section id="schema-card" class="card hidden">
-      <div class="row-header">
-        <strong>Connected Schema</strong>
-        <button id="refresh-schema" type="button" class="secondary">Reload</button>
-      </div>
-      <pre id="schema-text">Loading...</pre>
-    </section>
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <section>
+        <div class="side-section-head">
+          <h2>History</h2>
+          <button id="clear-history" type="button" class="btn-ghost">Clear</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </section>
 
-    <section class="card">
-      <form id="query-form">
-        <input id="question-input" type="text" placeholder="Ask a plain-English question about your Postgres data..." required />
-        <button id="submit-btn" type="submit">Ask</button>
-      </form>
-      <div class="chips" id="starter-chips">
-        <button type="button" class="chip">total amount spent per user email, ordered highest first</button>
-        <button type="button" class="chip">how many orders did each user place?</button>
-        <button type="button" class="chip">sum of all order amounts</button>
-      </div>
-    </section>
+      <section>
+        <div class="side-section-head">
+          <h2>Schema</h2>
+          <button id="refresh-schema" type="button" class="btn-ghost">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <polyline points="21 3 21 9 15 9"></polyline>
+            </svg>
+            Reload
+          </button>
+        </div>
+        <div id="schema-list" class="schema-list"></div>
+      </section>
+    </aside>
 
-    <section id="error-card" class="card hidden">
-      <div id="error-text" class="error"></div>
-    </section>
+    <main class="workspace">
+      <section class="composer" aria-label="Question composer">
+        <form id="query-form">
+          <div class="composer-row">
+            <textarea
+              id="question-input"
+              rows="1"
+              placeholder="Ask a plain-English question about your Postgres database..."
+              aria-label="Database question"
+              required
+            ></textarea>
+            <button id="submit-btn" type="submit" class="btn-primary">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+              Run
+            </button>
+          </div>
+          <div class="composer-foot">
+            <div class="chip-row" id="starter-chips">
+              <button type="button" class="chip">total amount spent per user email, ordered highest first</button>
+              <button type="button" class="chip">how many orders did each user place?</button>
+              <button type="button" class="chip">sum of all order amounts</button>
+            </div>
+            <span class="kbd-hint">Ctrl/⌘ + Enter</span>
+          </div>
+        </form>
+      </section>
 
-    <section id="result-card" class="card hidden">
-      <div id="answer-box">
-        <strong>Answer</strong>
-        <p id="answer-text" style="margin:6px 0 0;"></p>
-        <div id="followup-chips" class="chips"></div>
-      </div>
+      <section id="empty-state" class="surface-panel empty-state">
+        <h2>Ask a question to inspect your data</h2>
+        <p>Queries run inside a read-only Postgres transaction with AST validation, row limits, and automatic error repair. Click any table or column in the Schema panel to insert it.</p>
+      </section>
 
-      <div class="row-header" style="margin-top:14px;">
-        <strong id="row-count">Results</strong>
-        <button id="export-csv" type="button" class="secondary">Export CSV</button>
-      </div>
-      <div class="table-wrap">
-        <table id="result-table"></table>
-      </div>
+      <section id="loading-card" class="surface-panel hidden" aria-live="polite" aria-label="Loading query">
+        <div class="skeleton-line" style="width: 38%; margin-bottom: 12px;"></div>
+        <div class="skeleton-line" style="width: 86%; margin-bottom: 18px;"></div>
+        <div class="skeleton-line" style="width: 100%; height: 140px;"></div>
+      </section>
 
-      <details style="margin-top:12px;">
-        <summary style="cursor:pointer; color:var(--muted);">Generated SQL &amp; Telemetry</summary>
-        <pre id="sql-text"></pre>
-        <div id="telemetry-meta" class="meta"></div>
-      </details>
-    </section>
-  </main>
+      <section id="error-card" class="error-banner hidden" role="alert">
+        <strong>Query could not complete</strong>
+        <p id="error-text"></p>
+      </section>
+
+      <section id="result-card" class="surface-panel hidden" aria-live="polite">
+        <div class="answer-section">
+          <h2 class="answer-heading">Answer</h2>
+          <p id="answer-text" class="answer-copy"></p>
+          <div id="followup-chips" class="chip-row" style="margin-top: 10px;"></div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <h2 id="row-count">Results</h2>
+            <div class="segmented" role="group" aria-label="Result view">
+              <button id="view-table" type="button" aria-pressed="true">Table</button>
+              <button id="view-chart" type="button" aria-pressed="false">Chart</button>
+            </div>
+          </div>
+          <div class="toolbar-actions">
+            <button id="copy-sql" type="button" class="btn-outline">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span id="copy-sql-label">Copy SQL</span>
+            </button>
+            <button id="export-csv" type="button" class="btn-outline">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Export CSV
+            </button>
+          </div>
+        </div>
+
+        <div id="table-view" class="table-wrap">
+          <table id="result-table"></table>
+        </div>
+
+        <div id="chart-view" class="chart-box hidden">
+          <div class="chart-controls">
+            <span id="chart-summary">Bar chart</span>
+            <label>
+              Metric:
+              <select id="chart-metric"></select>
+            </label>
+          </div>
+          <div id="chart-bars" class="chart-bars"></div>
+        </div>
+
+        <div class="sql-block">
+          <div class="sql-head">
+            <span>Generated SQL</span>
+          </div>
+          <pre id="sql-text" class="sql-code"></pre>
+          <div id="telemetry-strip" class="telemetry-strip"></div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script>
+    const HISTORY_KEY = "text2sql_history_v1";
     const form = document.getElementById("query-form");
     const input = document.getElementById("question-input");
     const submitBtn = document.getElementById("submit-btn");
-    const statusPill = document.getElementById("status-pill");
+    const statusBadge = document.getElementById("status-badge");
+    const statusText = document.getElementById("status-text");
+    const emptyState = document.getElementById("empty-state");
+    const loadingCard = document.getElementById("loading-card");
     const errorCard = document.getElementById("error-card");
     const errorText = document.getElementById("error-text");
     const resultCard = document.getElementById("result-card");
     const answerText = document.getElementById("answer-text");
     const followupChips = document.getElementById("followup-chips");
     const rowCount = document.getElementById("row-count");
+    const tableView = document.getElementById("table-view");
+    const chartView = document.getElementById("chart-view");
+    const viewTableBtn = document.getElementById("view-table");
+    const viewChartBtn = document.getElementById("view-chart");
+    const chartMetric = document.getElementById("chart-metric");
+    const chartBars = document.getElementById("chart-bars");
+    const chartSummary = document.getElementById("chart-summary");
     const tableEl = document.getElementById("result-table");
     const sqlText = document.getElementById("sql-text");
-    const telemetryMeta = document.getElementById("telemetry-meta");
-    const schemaCard = document.getElementById("schema-card");
-    const schemaText = document.getElementById("schema-text");
+    const telemetryStrip = document.getElementById("telemetry-strip");
+    const copySqlBtn = document.getElementById("copy-sql");
+    const copySqlLabel = document.getElementById("copy-sql-label");
+    const historyList = document.getElementById("history-list");
+    const schemaList = document.getElementById("schema-list");
 
-    let lastData = null;
+    let currentData = null;
+    let currentQuestion = "";
     let sortState = { col: -1, asc: true };
 
-    async function loadSchema() {
-      schemaText.textContent = "Loading...";
+    function setStatus(state, label) {
+      statusBadge.dataset.state = state;
+      statusText.textContent = label;
+    }
+
+    function autoGrowInput() {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 140) + "px";
+    }
+    input.addEventListener("input", autoGrowInput);
+    input.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        runQuestion(input.value);
+      }
+    });
+
+    function appendToInput(token) {
+      const val = input.value;
+      const sep = val && !val.endsWith(" ") ? " " : "";
+      input.value = val + sep + token;
+      autoGrowInput();
+      input.focus();
+    }
+
+    function loadHistory() {
       try {
-        const res = await fetch("/schema");
-        const data = await res.json();
-        schemaText.textContent = res.ok ? data.schema : (data.detail || "Failed to load schema");
-      } catch (err) {
-        schemaText.textContent = String(err);
+        return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      } catch {
+        return [];
       }
     }
 
-    document.getElementById("toggle-schema").addEventListener("click", () => {
-      schemaCard.classList.toggle("hidden");
-      if (!schemaCard.classList.contains("hidden")) loadSchema();
+    function saveHistory(items) {
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 20)));
+      } catch {}
+    }
+
+    function renderHistory() {
+      const items = loadHistory();
+      historyList.textContent = "";
+      if (!items.length) {
+        const p = document.createElement("p");
+        p.style.cssText = "margin:0; font-size:0.8rem; color:var(--text-muted);";
+        p.textContent = "Run a question to build history.";
+        historyList.appendChild(p);
+        return;
+      }
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "history-item" + (item.question === currentQuestion ? " active" : "");
+        const qSpan = document.createElement("span");
+        qSpan.className = "history-q";
+        qSpan.textContent = item.question;
+        const mSpan = document.createElement("span");
+        mSpan.className = "history-meta";
+        mSpan.textContent = `${item.rows.length} rows · ${item.telemetry?.latency_ms ?? "—"} ms`;
+        btn.appendChild(qSpan);
+        btn.appendChild(mSpan);
+        btn.addEventListener("click", () => {
+          input.value = item.question;
+          autoGrowInput();
+          currentQuestion = item.question;
+          renderResult(item.data);
+          renderHistory();
+        });
+        historyList.appendChild(btn);
+      });
+    }
+
+    document.getElementById("clear-history").addEventListener("click", () => {
+      localStorage.removeItem(HISTORY_KEY);
+      renderHistory();
     });
+
+    function renderSchema(schemaText) {
+      schemaList.textContent = "";
+      const lines = (schemaText || "").split("\n").filter((l) => l.trim());
+      if (!lines.length || schemaText === "No tables found.") {
+        const p = document.createElement("p");
+        p.style.cssText = "margin:0; font-size:0.8rem; color:var(--text-muted);";
+        p.textContent = schemaText || "No tables found.";
+        schemaList.appendChild(p);
+        return;
+      }
+      lines.forEach((line) => {
+        const idx = line.indexOf("(");
+        const tableName = idx >= 0 ? line.slice(0, idx).trim() : line;
+        const colsRaw = idx >= 0 ? line.slice(idx + 1, -1).split(",") : [];
+
+        const box = document.createElement("div");
+        box.className = "schema-table";
+        const tBtn = document.createElement("button");
+        tBtn.type = "button";
+        tBtn.className = "schema-table-name";
+        tBtn.textContent = tableName;
+        tBtn.title = "Insert table name into question";
+        tBtn.addEventListener("click", () => appendToInput(tableName.split(".").pop()));
+        box.appendChild(tBtn);
+
+        const colWrap = document.createElement("div");
+        colWrap.className = "schema-cols";
+        colsRaw.forEach((raw) => {
+          const colName = raw.trim().split(/\s+/)[0];
+          if (!colName) return;
+          const cBtn = document.createElement("button");
+          cBtn.type = "button";
+          cBtn.className = "schema-col";
+          cBtn.textContent = raw.trim();
+          cBtn.addEventListener("click", () => appendToInput(colName));
+          colWrap.appendChild(cBtn);
+        });
+        box.appendChild(colWrap);
+        schemaList.appendChild(box);
+      });
+    }
+
+    async function loadSchema() {
+      schemaList.textContent = "";
+      const loading = document.createElement("p");
+      loading.style.cssText = "margin:0; font-size:0.8rem; color:var(--text-muted);";
+      loading.textContent = "Loading schema...";
+      schemaList.appendChild(loading);
+      try {
+        const res = await fetch("/schema");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to load schema");
+        renderSchema(data.schema);
+      } catch (err) {
+        schemaList.textContent = "";
+        const p = document.createElement("p");
+        p.style.cssText = "margin:0; font-size:0.8rem; color:var(--err);";
+        p.textContent = err.message || String(err);
+        schemaList.appendChild(p);
+      }
+    }
+
     document.getElementById("refresh-schema").addEventListener("click", loadSchema);
 
     document.getElementById("starter-chips").addEventListener("click", (e) => {
       if (e.target.classList.contains("chip")) {
         input.value = e.target.textContent;
+        autoGrowInput();
         runQuestion(input.value);
       }
     });
 
+    function numericColumns(columns, rows) {
+      if (!rows.length) return [];
+      return columns
+        .map((col, idx) => ({ col, idx }))
+        .filter(({ idx }) => rows.some((r) => typeof r[idx] === "number" && Number.isFinite(r[idx])));
+    }
+
     function renderTable(columns, rows) {
       tableEl.textContent = "";
+      const numCols = new Set(numericColumns(columns, rows).map((c) => c.idx));
       const thead = document.createElement("thead");
       const headRow = document.createElement("tr");
+
       columns.forEach((col, idx) => {
         const th = document.createElement("th");
+        if (numCols.has(idx)) th.className = "num";
         const arrow = sortState.col === idx ? (sortState.asc ? " ▲" : " ▼") : "";
         th.textContent = col + arrow;
         th.addEventListener("click", () => {
@@ -220,9 +1023,17 @@
       const tbody = document.createElement("tbody");
       rows.forEach((row) => {
         const tr = document.createElement("tr");
-        row.forEach((cell) => {
+        row.forEach((cell, idx) => {
           const td = document.createElement("td");
-          td.textContent = cell === null ? "NULL" : String(cell);
+          if (numCols.has(idx)) td.className = "num";
+          if (cell === null) {
+            const span = document.createElement("span");
+            span.className = "null-val";
+            span.textContent = "NULL";
+            td.appendChild(span);
+          } else {
+            td.textContent = String(cell);
+          }
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -230,12 +1041,83 @@
       tableEl.appendChild(tbody);
     }
 
+    function renderChart(columns, rows) {
+      chartBars.textContent = "";
+      chartMetric.textContent = "";
+      const nums = numericColumns(columns, rows);
+      if (!nums.length || !rows.length) {
+        chartSummary.textContent = "No numeric column available to chart";
+        return false;
+      }
+      nums.forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = String(c.idx);
+        opt.textContent = c.col;
+        chartMetric.appendChild(opt);
+      });
+      const labelIdx = columns.findIndex((_, idx) => !nums.some((n) => n.idx === idx));
+      const draw = () => {
+        const metricIdx = Number(chartMetric.value || nums[0].idx);
+        chartBars.textContent = "";
+        const slice = rows.slice(0, 20);
+        const maxVal = Math.max(...slice.map((r) => Math.abs(Number(r[metricIdx]) || 0)), 1);
+        chartSummary.textContent = `${columns[metricIdx]} (top ${slice.length})`;
+        slice.forEach((row, i) => {
+          const val = Number(row[metricIdx]) || 0;
+          const wrap = document.createElement("div");
+          wrap.className = "chart-row";
+          const lbl = document.createElement("span");
+          lbl.className = "chart-label";
+          lbl.textContent = labelIdx >= 0 ? String(row[labelIdx] ?? "NULL") : `Row ${i + 1}`;
+          const track = document.createElement("div");
+          track.className = "chart-track";
+          const fill = document.createElement("div");
+          fill.className = "chart-fill";
+          fill.style.width = `${Math.max((Math.abs(val) / maxVal) * 100, 2)}%`;
+          track.appendChild(fill);
+          const v = document.createElement("span");
+          v.className = "chart-val";
+          v.textContent = Number.isInteger(val) ? String(val) : val.toFixed(2);
+          wrap.appendChild(lbl);
+          wrap.appendChild(track);
+          wrap.appendChild(v);
+          chartBars.appendChild(wrap);
+        });
+      };
+      chartMetric.onchange = draw;
+      draw();
+      return true;
+    }
+
+    function setViewMode(mode) {
+      const isChart = mode === "chart";
+      viewTableBtn.setAttribute("aria-pressed", String(!isChart));
+      viewChartBtn.setAttribute("aria-pressed", String(isChart));
+      tableView.classList.toggle("hidden", isChart);
+      chartView.classList.toggle("hidden", !isChart);
+    }
+
+    viewTableBtn.addEventListener("click", () => setViewMode("table"));
+    viewChartBtn.addEventListener("click", () => {
+      if (currentData) renderChart(currentData.columns, currentData.rows);
+      setViewMode("chart");
+    });
+
+    copySqlBtn.addEventListener("click", async () => {
+      if (!currentData?.sql) return;
+      try {
+        await navigator.clipboard.writeText(currentData.sql);
+        copySqlLabel.textContent = "Copied";
+        setTimeout(() => { copySqlLabel.textContent = "Copy SQL"; }, 1400);
+      } catch {}
+    });
+
     document.getElementById("export-csv").addEventListener("click", () => {
-      if (!lastData) return;
+      if (!currentData) return;
       const esc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
       const lines = [
-        lastData.columns.map(esc).join(","),
-        ...lastData.rows.map((r) => r.map(esc).join(",")),
+        currentData.columns.map(esc).join(","),
+        ...currentData.rows.map((r) => r.map(esc).join(",")),
       ];
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
@@ -246,12 +1128,64 @@
       URL.revokeObjectURL(url);
     });
 
+    function renderResult(data) {
+      currentData = data;
+      sortState = { col: -1, asc: true };
+      emptyState.classList.add("hidden");
+      errorCard.classList.add("hidden");
+      loadingCard.classList.add("hidden");
+
+      answerText.textContent = data.answer || "(No summary returned)";
+      followupChips.textContent = "";
+      (data.followups || []).forEach((fq) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip";
+        btn.textContent = fq;
+        btn.addEventListener("click", () => {
+          input.value = fq;
+          autoGrowInput();
+          runQuestion(fq);
+        });
+        followupChips.appendChild(btn);
+      });
+
+      rowCount.textContent = `Results (${data.rows.length})`;
+      renderTable(data.columns, data.rows);
+      const canChart = renderChart(data.columns, data.rows);
+      viewChartBtn.disabled = !canChart;
+      setViewMode("table");
+
+      sqlText.textContent = data.sql;
+      telemetryStrip.textContent = "";
+      if (data.telemetry) {
+        const t = data.telemetry;
+        [
+          `model: ${t.model}`,
+          `attempts: ${t.attempts}`,
+          `samples: ${t.sample_peeks}`,
+          `latency: ${t.latency_ms} ms`,
+          `tokens: ${t.total_tokens}`,
+        ].forEach((label) => {
+          const span = document.createElement("span");
+          span.className = "telemetry-pill";
+          span.textContent = label;
+          telemetryStrip.appendChild(span);
+        });
+      }
+      resultCard.classList.remove("hidden");
+    }
+
     async function runQuestion(question) {
       const q = question.trim();
       if (!q) return;
+      currentQuestion = q;
       submitBtn.disabled = true;
-      statusPill.textContent = "Running...";
+      setStatus("busy", "Querying...");
+      emptyState.classList.add("hidden");
       errorCard.classList.add("hidden");
+      resultCard.classList.add("hidden");
+      loadingCard.classList.remove("hidden");
 
       try {
         const res = await fetch("/query", {
@@ -263,47 +1197,16 @@
         if (!res.ok) {
           throw new Error(data.detail || `Request failed (${res.status})`);
         }
-        lastData = data;
-        sortState = { col: -1, asc: true };
-        answerText.textContent = data.answer || "(No summary returned)";
-        followupChips.textContent = "";
-        (data.followups || []).forEach((fq) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "chip";
-          btn.textContent = fq;
-          btn.addEventListener("click", () => {
-            input.value = fq;
-            runQuestion(fq);
-          });
-          followupChips.appendChild(btn);
-        });
-
-        rowCount.textContent = `Results (${data.rows.length} rows)`;
-        renderTable(data.columns, data.rows);
-        sqlText.textContent = data.sql;
-        telemetryMeta.textContent = "";
-        if (data.telemetry) {
-          const t = data.telemetry;
-          [
-            `model: ${t.model}`,
-            `attempts: ${t.attempts}`,
-            `samples: ${t.sample_peeks}`,
-            `latency: ${t.latency_ms} ms`,
-            `tokens: ${t.total_tokens}`,
-          ].forEach((label) => {
-            const span = document.createElement("span");
-            span.textContent = label;
-            telemetryMeta.appendChild(span);
-          });
-        }
-        resultCard.classList.remove("hidden");
-        statusPill.textContent = "OK";
+        renderResult(data);
+        const existing = loadHistory().filter((item) => item.question !== q);
+        saveHistory([{ question: q, rows: data.rows, telemetry: data.telemetry, data }, ...existing]);
+        renderHistory();
+        setStatus("ok", "Ready");
       } catch (err) {
-        resultCard.classList.add("hidden");
+        loadingCard.classList.add("hidden");
         errorText.textContent = err.message || String(err);
         errorCard.classList.remove("hidden");
-        statusPill.textContent = "Error";
+        setStatus("err", "Error");
       } finally {
         submitBtn.disabled = false;
       }
@@ -313,6 +1216,9 @@
       e.preventDefault();
       runQuestion(input.value);
     });
+
+    renderHistory();
+    loadSchema();
   </script>
 </body>
 </html>
