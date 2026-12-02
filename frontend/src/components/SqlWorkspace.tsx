@@ -3,9 +3,10 @@ import CodeMirror from "@uiw/react-codemirror";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
-import { Check, Copy, Download, Play, Plus, Table2, X } from "lucide-react";
+import { Check, Copy, Download, Play, Plus, Settings, Table2, X } from "lucide-react";
 import { downloadCsv, getNumericColumnIndices, sortRows } from "../tableUtils";
-import type { QueryResult, SchemaTable, WorkspaceTab } from "../types";
+import type { ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
+import { SettingsPanel } from "./SettingsPanel";
 import { TableViewer } from "./TableViewer";
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   loading: boolean;
   error: string | null;
   editorHeightPct: number;
+  profiles: ModelProfile[];
+  activeProfileId: string;
   onResizeStart: () => void;
   onSelectTab: (id: string) => void;
   onAddTab: () => void;
@@ -22,6 +25,9 @@ interface Props {
   onChangeSql: (sqlText: string) => void;
   onRunSql: (sqlText: string) => void;
   onOpenTableInSql: (table: SchemaTable) => void;
+  onSaveProfile: (profile: ModelProfile) => void;
+  onDeleteProfile: (id: string) => void;
+  onSelectProfile: (id: string) => void;
 }
 
 export function SqlWorkspace({
@@ -31,6 +37,8 @@ export function SqlWorkspace({
   loading,
   error,
   editorHeightPct,
+  profiles,
+  activeProfileId,
   onResizeStart,
   onSelectTab,
   onAddTab,
@@ -38,6 +46,9 @@ export function SqlWorkspace({
   onChangeSql,
   onRunSql,
   onOpenTableInSql,
+  onSaveProfile,
+  onDeleteProfile,
+  onSelectProfile,
 }: Props) {
   const [viewMode, setViewMode] = useState<"table" | "chart">("table");
   const [sortState, setSortState] = useState<{ col: number; asc: boolean }>({ col: -1, asc: true });
@@ -108,6 +119,9 @@ export function SqlWorkspace({
               {tab.kind === "table" && (
                 <Table2 size={12} style={{ color: "var(--accent)" }} aria-hidden="true" />
               )}
+              {tab.kind === "settings" && (
+                <Settings size={12} style={{ color: "var(--accent)" }} aria-hidden="true" />
+              )}
               <span>{tab.title}</span>
               {tabs.length > 1 && (
                 <button
@@ -154,7 +168,15 @@ export function SqlWorkspace({
         )}
       </div>
 
-      {activeTab.kind === "table" ? (
+      {activeTab.kind === "settings" ? (
+        <SettingsPanel
+          profiles={profiles}
+          activeProfileId={activeProfileId}
+          onSaveProfile={onSaveProfile}
+          onDeleteProfile={onDeleteProfile}
+          onSelectProfile={onSelectProfile}
+        />
+      ) : activeTab.kind === "table" ? (
         <TableViewer table={activeTab.table} onOpenInSql={onOpenTableInSql} />
       ) : (
         <>

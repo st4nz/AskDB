@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpLeft, Play, Send, Sparkles, Trash2 } from "lucide-react";
-import type { ChatMessage } from "../types";
+import { ArrowUpLeft, Play, Send, Settings, Sparkles, Trash2 } from "lucide-react";
+import type { ChatMessage, ModelProfile } from "../types";
 
 interface Props {
   messages: ChatMessage[];
   loading: boolean;
+  profiles: ModelProfile[];
+  activeProfileId: string;
+  onSelectProfile: (id: string) => void;
+  onOpenSettings: () => void;
   onSendQuestion: (question: string) => void;
   onApplySql: (sql: string, runImmediately: boolean) => void;
   onClearChat: () => void;
@@ -19,6 +23,10 @@ const STARTER_PROMPTS = [
 export function AgentPanel({
   messages,
   loading,
+  profiles,
+  activeProfileId,
+  onSelectProfile,
+  onOpenSettings,
   onSendQuestion,
   onApplySql,
   onClearChat,
@@ -176,7 +184,30 @@ export function AgentPanel({
             rows={2}
           />
           <div className="chatbox-foot">
-            <span className="kbd-hint">Enter to send · Shift+Enter newline</span>
+            <div className="chatbox-model-picker">
+              <select
+                className="model-select"
+                aria-label="Select AI model"
+                value={activeProfileId}
+                onChange={(e) => onSelectProfile(e.target.value)}
+              >
+                <option value="">Server Default (.env)</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Configure endpoints and API keys"
+                aria-label="Configure models"
+                onClick={onOpenSettings}
+              >
+                <Settings size={13} />
+              </button>
+            </div>
             <button type="submit" className="btn-run" disabled={loading || !draft.trim()}>
               <Send size={12} />
               <span>{loading ? "Thinking..." : "Send"}</span>

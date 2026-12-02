@@ -51,6 +51,14 @@ export interface TablePageResult {
   rows: unknown[][];
 }
 
+export interface ModelProfile {
+  id: string;
+  label: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export type WorkspaceTab =
   | {
       id: string;
@@ -63,6 +71,11 @@ export type WorkspaceTab =
       kind: "table";
       title: string;
       table: SchemaTable;
+    }
+  | {
+      id: string;
+      kind: "settings";
+      title: string;
     };
 
 export interface HistoryEntry {

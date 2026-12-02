@@ -1,4 +1,4 @@
-import type { QueryResult, TablePageResult } from "./types";
+import type { ModelProfile, QueryResult, TablePageResult } from "./types";
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -22,11 +22,32 @@ export async function fetchSchema(): Promise<string> {
   return data.schema as string;
 }
 
-export function askAgent(question: string): Promise<QueryResult> {
+export function askAgent(question: string, profile?: ModelProfile | null): Promise<QueryResult> {
   return postJson<QueryResult>("/query", {
     question,
     explain: true,
     include_telemetry: true,
+    ...(profile
+      ? {
+          llm: {
+            base_url: profile.baseUrl || null,
+            api_key: profile.apiKey || null,
+            model: profile.model,
+          },
+        }
+      : {}),
+  });
+}
+
+export function testLlmConnection(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+): Promise<{ ok: boolean; model: string }> {
+  return postJson("/llm/test", {
+    base_url: baseUrl || null,
+    api_key: apiKey || null,
+    model,
   });
 }
 

@@ -1,19 +1,44 @@
 import { useCallback, useEffect, useState } from "react";
-import { Database, PanelLeft, PanelRight } from "lucide-react";
+import { Database, PanelLeft, PanelRight, Settings } from "lucide-react";
 import { askAgent, fetchSchema, runReadonlySql, sampleColumn } from "./api";
 import { AgentPanel } from "./components/AgentPanel";
 import { DatabaseSidebar } from "./components/DatabaseSidebar";
 import { SqlWorkspace } from "./components/SqlWorkspace";
 import { parseSchemaText } from "./schemaParser";
-import type { ChatMessage, HistoryEntry, QueryResult, SchemaTable, WorkspaceTab } from "./types";
+import type {
+  ChatMessage,
+  HistoryEntry,
+  ModelProfile,
+  QueryResult,
+  SchemaTable,
+  WorkspaceTab,
+} from "./types";
 
 const HISTORY_KEY = "text2sql_ide_history_v1";
+const MODELS_KEY = "text2sql_models_v1";
+const ACTIVE_MODEL_KEY = "text2sql_active_model_v1";
 
 function loadSavedHistory(): HistoryEntry[] {
   try {
     return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
   } catch {
     return [];
+  }
+}
+
+function loadSavedProfiles(): ModelProfile[] {
+  try {
+    return JSON.parse(localStorage.getItem(MODELS_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function loadActiveProfileId(): string {
+  try {
+    return localStorage.getItem(ACTIVE_MODEL_KEY) || "";
+  } catch {
+    return "";
   }
 }
 
@@ -33,6 +58,10 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [agentLoading, setAgentLoading] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadSavedHistory);
+  const [profiles, setProfiles] = useState<ModelProfile[]>(loadSavedProfiles);
+  const [activeProfileId, setActiveProfileId] = useState<string>(loadActiveProfileId);
+
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? null;
 
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
@@ -146,6 +175,68 @@ export function App() {
     [pushHistory],
   );
 
+  const handleSaveProfile = useCallback((profile: ModelProfile) => {
+    setProfiles((prev) => {
+      const exists = prev.some((p) => p.id === profile.id);
+      const next = exists ? prev.map((p) => (p.id === profile.id ? profile : p)) : [...prev, profile];
+      try {
+        localStorage.setItem(MODELS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+    setActiveProfileId(profile.id);
+    try {
+      localStorage.setItem(ACTIVE_MODEL_KEY, profile.id);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const handleDeleteProfile = useCallback(
+    (id: string) => {
+      setProfiles((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        try {
+          localStorage.setItem(MODELS_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
+      if (activeProfileId === id) {
+        setActiveProfileId("");
+        try {
+          localStorage.setItem(ACTIVE_MODEL_KEY, "");
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    },
+    [activeProfileId],
+  );
+
+  const handleSelectProfile = useCallback((id: string) => {
+    setActiveProfileId(id);
+    try {
+      localStorage.setItem(ACTIVE_MODEL_KEY, id);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const openSettingsTab = useCallback(() => {
+    const existing = tabs.find((t) => t.kind === "settings");
+    if (existing) {
+      setActiveTabId(existing.id);
+      return;
+    }
+    const id = "tab-settings";
+    setTabs((prev) => [...prev, { id, kind: "settings", title: "Settings" }]);
+    setActiveTabId(id);
+  }, [tabs]);
+
   const handleAskAgent = useCallback(
     async (question: string) => {
       const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: "user", text: question };
@@ -153,7 +244,7 @@ export function App() {
       setAgentLoading(true);
       setSqlError(null);
       try {
-        const res = await askAgent(question);
+        const res = await askAgent(question, activeProfile);
         updateActiveSql(res.sql);
         setResult(res);
         pushHistory({
@@ -186,7 +277,7 @@ export function App() {
         setAgentLoading(false);
       }
     },
-    [pushHistory, updateActiveSql],
+    [activeProfile, pushHistory, updateActiveSql],
   );
 
   const startDrag = (mode: "left" | "right" | "horiz") => {
@@ -245,6 +336,15 @@ export function App() {
             <PanelRight size={14} />
             <span>AI Agent</span>
           </button>
+          <button
+            type="button"
+            className="pane-toggle"
+            aria-pressed={tabs.some((t) => t.kind === "settings" && t.id === activeTabId)}
+            onClick={openSettingsTab}
+          >
+            <Settings size={14} />
+            <span>Settings</span>
+          </button>
           <span className="status-pill" data-state={statusState}>
             <span className="status-dot" aria-hidden="true" />
             <span>{statusLabel}</span>
@@ -299,6 +399,8 @@ export function App() {
           loading={sqlLoading}
           error={sqlError}
           editorHeightPct={editorHeightPct}
+          profiles={profiles}
+          activeProfileId={activeProfileId}
           onResizeStart={() => startDrag("horiz")}
           onSelectTab={setActiveTabId}
           onAddTab={() => {
@@ -319,6 +421,9 @@ export function App() {
           onChangeSql={updateActiveSql}
           onRunSql={handleRunSql}
           onOpenTableInSql={openTableInSql}
+          onSaveProfile={handleSaveProfile}
+          onDeleteProfile={handleDeleteProfile}
+          onSelectProfile={handleSelectProfile}
         />
 
         {showRight && (
@@ -328,6 +433,10 @@ export function App() {
               <AgentPanel
                 messages={messages}
                 loading={agentLoading}
+                profiles={profiles}
+                activeProfileId={activeProfileId}
+                onSelectProfile={handleSelectProfile}
+                onOpenSettings={openSettingsTab}
                 onSendQuestion={handleAskAgent}
                 onApplySql={(sqlText, runNow) => {
                   updateActiveSql(sqlText);
@@ -347,9 +456,9 @@ export function App() {
           {result && <span>Rows: {result.rows.length}</span>}
         </div>
         <div className="statusbar-group">
+          <span>{activeProfile ? `Model: ${activeProfile.label}` : "Model: .env default"}</span>
           {result?.telemetry && (
             <>
-              <span>Model: {result.telemetry.model}</span>
               <span>Tokens: {result.telemetry.total_tokens}</span>
               <span>{result.telemetry.latency_ms} ms</span>
             </>
