@@ -37,11 +37,13 @@ class QueryRequest(BaseModel):
     include_telemetry: bool = False
     explain: bool = False
     llm: LlmOverride | None = None
+    database_url: str | None = None
 
 
 class SqlRequest(BaseModel):
     sql: str
     max_rows: int = 200
+    database_url: str | None = None
 
 
 class SampleRequest(BaseModel):
@@ -49,6 +51,7 @@ class SampleRequest(BaseModel):
     column: str
     schema_name: str = "public"
     limit: int = 5
+    database_url: str | None = None
 
 
 class TableRequest(BaseModel):
@@ -56,11 +59,34 @@ class TableRequest(BaseModel):
     schema_name: str = "public"
     page: int = 1
     page_size: int = 50
+    database_url: str | None = None
 
 
-def _resolve_llm_settings(base_settings, override: LlmOverride | None) -> Settings:
+class DbConnectionRequest(BaseModel):
+    database_url: str
+
+
+def _resolve_db_url(override_url: str | None) -> str:
+    if override_url and override_url.strip():
+        return override_url.strip()
+    return get_settings().database_url
+
+
+def _resolve_llm_settings(
+    base_settings, override: LlmOverride | None, database_url: str | None = None
+) -> Settings:
+    db_url = database_url.strip() if database_url and database_url.strip() else base_settings.database_url
     if override is None:
-        return base_settings
+        return (
+            base_settings
+            if db_url == base_settings.database_url
+            else Settings(
+                database_url=db_url,
+                openai_api_key=base_settings.openai_api_key,
+                openai_model=base_settings.openai_model,
+                openai_base_url=base_settings.openai_base_url,
+            )
+        )
     base_url = override.base_url.strip() if override.base_url else base_settings.openai_base_url
     api_key = override.api_key.strip() if override.api_key else base_settings.openai_api_key
     model = override.model.strip() if override.model else base_settings.openai_model
@@ -69,7 +95,7 @@ def _resolve_llm_settings(base_settings, override: LlmOverride | None) -> Settin
     if not model:
         raise ValueError("Model name is required")
     return Settings(
-        database_url=base_settings.database_url,
+        database_url=db_url,
         openai_api_key=api_key,
         openai_model=model,
         openai_base_url=base_url or None,
@@ -109,20 +135,38 @@ def health():
 
 
 @app.get("/schema")
-def schema():
+def schema(database_url: str | None = None):
     return _run_with_http_errors(
-        lambda: {"schema": get_schema(get_settings().database_url)},
+        lambda: {"schema": get_schema(_resolve_db_url(database_url))},
         fallback_detail="Failed to load schema",
     )
+
+
+@app.post("/db/test")
+def db_test(request: DbConnectionRequest):
+    db_url = request.database_url.strip()
+    if not db_url:
+        raise HTTPException(status_code=400, detail="DATABASE_URL is required")
+
+    def _exec():
+        schema_text = get_schema(db_url, use_cache=False)
+        tables = (
+            0
+            if schema_text == "No tables found."
+            else len([line for line in schema_text.splitlines() if line.strip()])
+        )
+        return {"ok": True, "tables": tables}
+
+    return _run_with_http_errors(_exec, fallback_detail="Failed to connect to database")
 
 
 @app.post("/sql")
 def run_sql(request: SqlRequest):
     def _exec():
-        settings = get_settings()
+        db_url = _resolve_db_url(request.database_url)
         safe_sql = validate_readonly_sql(request.sql)
         started = perf_counter()
-        result = execute_readonly_query(settings.database_url, safe_sql, max_rows=request.max_rows)
+        result = execute_readonly_query(db_url, safe_sql, max_rows=request.max_rows)
         return {
             "sql": safe_sql,
             "columns": result["columns"],
@@ -136,9 +180,9 @@ def run_sql(request: SqlRequest):
 @app.post("/sample")
 def sample(request: SampleRequest):
     def _exec():
-        settings = get_settings()
+        db_url = _resolve_db_url(request.database_url)
         samples = get_column_samples(
-            settings.database_url,
+            db_url,
             request.table,
             request.column,
             schema=request.schema_name,
@@ -152,9 +196,9 @@ def sample(request: SampleRequest):
 @app.post("/table")
 def table_rows(request: TableRequest):
     def _exec():
-        settings = get_settings()
+        db_url = _resolve_db_url(request.database_url)
         return get_table_rows(
-            settings.database_url,
+            db_url,
             request.table,
             schema=request.schema_name,
             page=request.page,
@@ -181,7 +225,7 @@ def query(request: QueryRequest):
 
     def _exec():
         base_settings = get_settings()
-        settings = _resolve_llm_settings(base_settings, request.llm)
+        settings = _resolve_llm_settings(base_settings, request.llm, request.database_url)
         schema_text = retrieve_relevant_schema(question, get_schema(settings.database_url))
         result = run_sql_agent(
             question,

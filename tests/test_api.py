@@ -432,3 +432,46 @@ def test_llm_test_endpoint_checks_model_connection(monkeypatch):
         "base_url": "https://api.example.com/v1",
         "model": "m1",
     }
+
+
+def test_db_test_endpoint_checks_postgres_connection(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_schema",
+        lambda db, use_cache=True: "public.users(id integer PK)\npublic.orders(id integer PK)",
+    )
+
+    client = TestClient(app)
+    r = client.post("/db/test", json={"database_url": "postgresql://localhost:5432/other"})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "tables": 2}
+
+
+def test_schema_and_sql_honor_database_url_override(monkeypatch):
+    seen_dbs = []
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="postgresql://default",
+            openai_api_key="k",
+            openai_model="m",
+            openai_base_url=None,
+        ),
+    )
+
+    def fake_schema(db):
+        seen_dbs.append(db)
+        return "public.items(id integer PK)"
+
+    def fake_exec(db, sql, max_rows=200):
+        seen_dbs.append(db)
+        return {"columns": ["id"], "rows": [[1]]}
+
+    monkeypatch.setattr("app.main.get_schema", fake_schema)
+    monkeypatch.setattr("app.main.execute_readonly_query", fake_exec)
+
+    client = TestClient(app)
+    r1 = client.get("/schema", params={"database_url": "postgresql://custom"})
+    r2 = client.post("/sql", json={"sql": "SELECT id FROM items", "database_url": "postgresql://custom"})
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert seen_dbs == ["postgresql://custom", "postgresql://custom"]
