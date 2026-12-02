@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from app.agent import generate_sql, run_sql_agent
 from app.config import get_settings
-from app.db import execute_readonly_query, get_schema, validate_readonly_sql
+from app.db import execute_readonly_query, get_column_samples, get_schema, validate_readonly_sql
 
 app = FastAPI(title="Text-to-SQL Agent")
 
@@ -36,6 +36,7 @@ def query(request: QueryRequest):
             validate_fn=validate_readonly_sql,
             initial_generate_fn=generate_sql,
             non_retryable=(psycopg.OperationalError,),
+            sample_fn=lambda t, c: get_column_samples(settings.database_url, t, c),
         )
         return {"sql": result["sql"], "columns": result["columns"], "rows": result["rows"]}
     except ValueError as exc:

@@ -23,9 +23,15 @@ def extract_sql(text: str) -> str:
     return cleaned
 
 
-def _build_messages(question: str, schema: str) -> list[dict[str, str]]:
+def _build_messages(question: str, schema: str, *, allow_sampling: bool = False) -> list[dict[str, str]]:
+    system_content = SYSTEM_PROMPT
+    if allow_sampling:
+        system_content += (
+            " If unsure about exact literal values (e.g. status or category), "
+            "you may reply once with `SAMPLE: schema.table.column` to inspect up to 5 distinct values."
+        )
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_content},
         {"role": "user", "content": f"Database schema:\n{schema}\n\nQuestion:\n{question}"},
     ]
 
@@ -50,6 +56,18 @@ def generate_sql(question: str, schema: str, settings) -> str:
     return _complete_sql(client, settings.openai_model, _build_messages(question, schema))
 
 
+def _parse_sample_request(text: str) -> tuple[str, str] | None:
+    match = re.match(r"^SAMPLE:\s*([A-Za-z_][A-Za-z0-9_.]*)$", text.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+    parts = match.group(1).split(".")
+    if len(parts) == 3:
+        return f"{parts[0]}.{parts[1]}", parts[2]
+    if len(parts) == 2:
+        return parts[0], parts[1]
+    return None
+
+
 def run_sql_agent(
     question: str,
     schema: str,
@@ -60,21 +78,45 @@ def run_sql_agent(
     max_attempts: int = 3,
     initial_generate_fn: Callable[[str, str, object], str] | None = None,
     non_retryable: tuple[type[BaseException], ...] = (),
+    sample_fn: Callable[[str, str], list] | None = None,
 ) -> dict:
-    """Generate, validate, and execute SQL, feeding errors back to self-correct."""
+    """Generate, validate, and execute SQL, feeding errors or sample values back."""
     if max_attempts <= 0:
         raise ValueError("max_attempts must be positive")
 
-    messages = _build_messages(question, schema)
+    messages = _build_messages(question, schema, allow_sampling=sample_fn is not None)
     client: OpenAI | None = None
+    attempt = 1
+    sample_peeks = 0
 
-    for attempt in range(1, max_attempts + 1):
-        if attempt == 1 and initial_generate_fn is not None:
+    while attempt <= max_attempts:
+        if attempt == 1 and sample_peeks == 0 and initial_generate_fn is not None:
             sql = initial_generate_fn(question, schema, settings)
         else:
             if client is None:
                 client = _create_client(settings)
             sql = _complete_sql(client, settings.openai_model, messages)
+
+        sample_target = _parse_sample_request(sql) if sample_fn is not None and sample_peeks < 2 else None
+        if sample_target is not None:
+            sample_peeks += 1
+            table_ref, col_name = sample_target
+            messages.append({"role": "assistant", "content": sql})
+            try:
+                samples = sample_fn(table_ref, col_name)
+                feedback = (
+                    f"Sample distinct values for {table_ref}.{col_name}: {samples}\n"
+                    "Now return only one read-only SELECT or WITH query."
+                )
+            except Exception as exc:
+                if non_retryable and isinstance(exc, non_retryable):
+                    raise
+                feedback = (
+                    f"Could not sample {table_ref}.{col_name}: {exc}\n"
+                    "Now return only one read-only SELECT or WITH query."
+                )
+            messages.append({"role": "user", "content": feedback})
+            continue
 
         try:
             safe_sql = validate_fn(sql) if validate_fn is not None else sql
@@ -99,3 +141,4 @@ def run_sql_agent(
                     ),
                 }
             )
+            attempt += 1

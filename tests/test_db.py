@@ -8,6 +8,7 @@ from app.db import (
     apply_row_limit,
     clear_schema_cache,
     execute_readonly_query,
+    get_column_samples,
     get_schema,
     validate_readonly_sql,
 )
@@ -222,3 +223,82 @@ def test_get_schema_includes_primary_and_foreign_keys_and_caches(monkeypatch):
     clear_schema_cache()
     get_schema("postgresql://test")
     assert connect_calls == 2
+
+
+def test_get_column_samples_validates_and_serializes(monkeypatch):
+    queries = []
+
+    class FakeCursor:
+        def __init__(self):
+            self._rows = []
+
+        def execute(self, query, params=None):
+            queries.append((str(query), params))
+            if "information_schema.columns" in str(query):
+                self._rows = [(1,)]
+            else:
+                self._rows = [(Decimal("10.5"),), (Decimal("20.0"),)]
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self):
+            return self._rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            pass
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+    samples = get_column_samples("postgresql://test", "public.orders", "amount", limit=5)
+
+    assert samples == [10.5, 20.0]
+    assert queries[0][1] == ("public", "orders", "amount")
+    assert queries[1][1] == (5,)
+
+
+def test_get_column_samples_rejects_unknown_column(monkeypatch):
+    class FakeCursor:
+        def execute(self, query, params=None):
+            pass
+
+        def fetchone(self):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            pass
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+    with pytest.raises(ValueError, match="Unknown column"):
+        get_column_samples("postgresql://test", "orders", "nonexistent")

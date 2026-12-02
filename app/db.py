@@ -4,6 +4,7 @@ import time as _time
 from uuid import UUID
 
 import psycopg
+from psycopg import sql as pg_sql
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
@@ -220,3 +221,46 @@ def execute_readonly_query(
         "columns": columns,
         "rows": [[_serialize_value(val) for val in row] for row in rows],
     }
+
+
+def get_column_samples(
+    database_url: str,
+    table: str,
+    column: str,
+    *,
+    schema: str = "public",
+    limit: int = 5,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> list:
+    """Return up to `limit` non-null distinct sample values for a verified column."""
+    if limit <= 0 or limit > 20:
+        raise ValueError("limit must be between 1 and 20")
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    table_schema, table_name = table.split(".", 1) if "." in table else (schema, table)
+
+    with psycopg.connect(database_url) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = %s AND table_name = %s AND column_name = %s
+                """,
+                (table_schema, table_name, column),
+            )
+            if cur.fetchone() is None:
+                raise ValueError(f"Unknown column: {table_schema}.{table_name}.{column}")
+
+            sample_query = pg_sql.SQL(
+                "SELECT DISTINCT {col} FROM {sch}.{tbl} WHERE {col} IS NOT NULL LIMIT %s"
+            ).format(
+                col=pg_sql.Identifier(column),
+                sch=pg_sql.Identifier(table_schema),
+                tbl=pg_sql.Identifier(table_name),
+            )
+            cur.execute(sample_query, (int(limit),))
+            return [_serialize_value(row[0]) for row in cur.fetchall()]

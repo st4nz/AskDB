@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.db import (
     DEFAULT_MAX_ROWS,
     execute_readonly_query,
+    get_column_samples,
     get_schema,
     validate_readonly_sql,
 )
@@ -20,6 +21,19 @@ def describe_schema(refresh: bool = False) -> str:
     """Return the Postgres schema with columns, primary keys, and foreign keys."""
     settings = get_settings()
     return get_schema(settings.database_url, use_cache=not refresh)
+
+
+@mcp.tool()
+def sample_column(table: str, column: str, schema: str = "public", limit: int = 5) -> dict:
+    """Return up to 5 distinct non-null values from a table column to verify literals."""
+    settings = get_settings()
+    try:
+        samples = get_column_samples(
+            settings.database_url, table, column, schema=schema, limit=limit
+        )
+        return {"samples": samples}
+    except (ValueError, psycopg.Error) as exc:
+        raise ToolError(str(exc)) from exc
 
 
 @mcp.tool()
@@ -51,6 +65,7 @@ def ask_database(question: str, max_attempts: int = 3) -> dict:
             max_attempts=max_attempts,
             initial_generate_fn=generate_sql,
             non_retryable=(psycopg.OperationalError,),
+            sample_fn=lambda t, c: get_column_samples(settings.database_url, t, c),
         )
     except (ValueError, psycopg.Error, openai.OpenAIError) as exc:
         raise ToolError(str(exc)) from exc

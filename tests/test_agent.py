@@ -125,3 +125,40 @@ def test_run_sql_agent_raises_after_max_attempts(monkeypatch):
             validate_fn=lambda sql: sql,
             max_attempts=2,
         )
+
+
+def test_run_sql_agent_uses_sample_fn_before_sql(monkeypatch):
+    responses = iter(["SAMPLE: public.orders.status", "SELECT id FROM orders WHERE status = 'paid'"])
+    recorded_messages = []
+    sample_calls = []
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            recorded_messages.append([dict(m) for m in kwargs["messages"]])
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=next(responses)))]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    settings = SimpleNamespace(openai_api_key="k", openai_model="m", openai_base_url=None)
+
+    def fake_sample(table, column):
+        sample_calls.append((table, column))
+        return ["paid", "pending"]
+
+    result = run_sql_agent(
+        "paid orders",
+        "public.orders(id integer, status text)",
+        settings,
+        execute_fn=lambda sql: {"columns": ["id"], "rows": [[1]]},
+        validate_fn=lambda sql: sql,
+        sample_fn=fake_sample,
+    )
+
+    assert sample_calls == [("public.orders", "status")]
+    assert result["sql"] == "SELECT id FROM orders WHERE status = 'paid'"
+    assert "paid" in recorded_messages[1][-1]["content"]
