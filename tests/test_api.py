@@ -242,3 +242,26 @@ def test_query_includes_answer_and_followups_when_explain_enabled(monkeypatch):
     body = r.json()
     assert body["answer"] == "Found 1 user."
     assert body["followups"] == ["Newest users?"]
+
+
+def test_root_serves_web_playground():
+    client = TestClient(app)
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "Text-to-SQL Agent" in r.text
+
+
+def test_schema_endpoint_returns_schema(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id integer PK)")
+
+    client = TestClient(app)
+    r = client.get("/schema")
+    assert r.status_code == 200
+    assert r.json() == {"schema": "public.users(id integer PK)"}
