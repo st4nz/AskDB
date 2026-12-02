@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Download, RotateCcw, Table2, ZoomIn, ZoomOut } from "lucide-react";
+import { Download, RotateCcw, Table2, ZoomIn, ZoomOut } from "lucide-react";
 import type { SchemaTable } from "../types";
 
 interface Props {
   tables: SchemaTable[];
   onOpenTable: (table: SchemaTable) => void;
-  onBackToBriefings: () => void;
 }
 
 interface NodePos {
@@ -19,9 +18,10 @@ interface ErEdge {
   fromColIdx: number;
   toTable: string;
   toColIdx: number;
+  label: string;
 }
 
-const CARD_WIDTH = 252;
+const CARD_WIDTH = 248;
 const HEADER_H = 38;
 const ROW_H = 26;
 
@@ -33,23 +33,6 @@ function escapeXml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function initialPositions(tables: SchemaTable[]): Record<string, NodePos> {
-  const cols = Math.max(2, Math.min(3, Math.ceil(Math.sqrt(tables.length))));
-  const out: Record<string, NodePos> = {};
-  tables.forEach((t, idx) => {
-    const col = idx % cols;
-    const row = Math.floor(idx / cols);
-    out[t.fullName] = { x: 40 + col * 330, y: 40 + row * 240 };
-  });
-  return out;
-}
-
-function parseFkTarget(fkTarget: string): { table: string; column: string } | null {
-  const parts = fkTarget.split(".");
-  if (parts.length < 3) return null;
-  return { table: `${parts[0]}.${parts[1]}`, column: parts.slice(2).join(".") };
-}
-
 function computeEdgePath(edge: ErEdge, positions: Record<string, NodePos>): string | null {
   const srcPos = positions[edge.fromTable];
   const dstPos = positions[edge.toTable];
@@ -57,11 +40,14 @@ function computeEdgePath(edge: ErEdge, positions: Record<string, NodePos>): stri
 
   const srcY = srcPos.y + HEADER_H + edge.fromColIdx * ROW_H + ROW_H / 2;
   const dstY = dstPos.y + HEADER_H + edge.toColIdx * ROW_H + ROW_H / 2;
+
   const goRight = srcPos.x + CARD_WIDTH / 2 <= dstPos.x + CARD_WIDTH / 2;
   const x1 = goRight ? srcPos.x + CARD_WIDTH : srcPos.x;
   const x2 = goRight ? dstPos.x : dstPos.x + CARD_WIDTH;
   const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
-  return `M ${x1} ${srcY} C ${goRight ? x1 + dx : x1 - dx} ${srcY}, ${goRight ? x2 - dx : x2 + dx} ${dstY}, ${x2} ${dstY}`;
+  const c1x = goRight ? x1 + dx : x1 - dx;
+  const c2x = goRight ? x2 - dx : x2 + dx;
+  return `M ${x1} ${srcY} C ${c1x} ${srcY}, ${c2x} ${dstY}, ${x2} ${dstY}`;
 }
 
 function buildStandaloneSvg(
@@ -70,8 +56,8 @@ function buildStandaloneSvg(
   edges: ErEdge[],
 ): { svg: string; width: number; height: number } {
   const pad = 40;
-  let maxX = 480;
-  let maxY = 300;
+  let maxX = 400;
+  let maxY = 260;
   tables.forEach((t) => {
     const pos = positions[t.fullName] ?? { x: 40, y: 40 };
     const h = HEADER_H + t.columns.length * ROW_H + 10;
@@ -84,23 +70,23 @@ function buildStandaloneSvg(
     .filter((d): d is string => d !== null)
     .map(
       (d) =>
-        `<path d="${d}" fill="none" stroke="#a35208" stroke-width="2" marker-end="url(#er-arrow)" opacity="0.9"/>`,
+        `<path d="${d}" fill="none" stroke="#e5a93c" stroke-width="1.8" marker-end="url(#er-arrow)" opacity="0.9"/>`,
     )
     .join("");
 
   const nodes = tables
     .map((t) => {
       const pos = positions[t.fullName] ?? { x: 40, y: 40 };
-      const cardH = HEADER_H + t.columns.length * ROW_H + 6;
+      const cardH = HEADER_H + t.columns.length * ROW_H + 8;
       const rows = t.columns
         .map((c, idx) => {
-          const y = pos.y + HEADER_H + idx * ROW_H + 17;
+          const y = pos.y + HEADER_H + idx * ROW_H + 18;
           const badge = c.isPk ? "PK " : c.fkTarget ? "FK " : "";
-          const badgeColor = c.isPk ? "#2b5b4e" : "#a35208";
+          const badgeColor = c.isPk ? "#33c7e8" : "#e5a93c";
           return `
-            <text x="${pos.x + 12}" y="${y}" fill="#162026" font-family="ui-monospace, Menlo, monospace" font-size="12">${escapeXml(c.name)}</text>
-            <text x="${pos.x + CARD_WIDTH - 12}" y="${y}" text-anchor="end" fill="#5d6b74" font-family="ui-monospace, Menlo, monospace" font-size="11">
-              ${badge ? `<tspan fill="${badgeColor}" font-weight="700">${badge}</tspan>` : ""}${escapeXml(c.dataType)}
+            <text x="${pos.x + 12}" y="${y}" fill="#eef2f7" font-family="ui-monospace, Menlo, monospace" font-size="12">${escapeXml(c.name)}</text>
+            <text x="${pos.x + CARD_WIDTH - 12}" y="${y}" text-anchor="end" fill="#8b96ab" font-family="ui-monospace, Menlo, monospace" font-size="11">
+              ${badge ? `<tspan fill="${badgeColor}" font-weight="600">${badge}</tspan>` : ""}${escapeXml(c.dataType)}
             </text>
           `;
         })
@@ -108,10 +94,11 @@ function buildStandaloneSvg(
 
       return `
         <g>
-          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${cardH}" rx="9" fill="#ffffff" stroke="#c5bcad"/>
-          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${HEADER_H}" rx="9" fill="#1b262c"/>
-          <rect x="${pos.x}" y="${pos.y + HEADER_H - 9}" width="${CARD_WIDTH}" height="9" fill="#1b262c"/>
-          <text x="${pos.x + 12}" y="${pos.y + 24}" fill="#f7f4ee" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="600">${escapeXml(t.fullName)}</text>
+          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${cardH}" rx="9" fill="#181d27" stroke="#3c4659"/>
+          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${HEADER_H}" rx="9" fill="#202734"/>
+          <rect x="${pos.x}" y="${pos.y + HEADER_H - 9}" width="${CARD_WIDTH}" height="9" fill="#202734"/>
+          <line x1="${pos.x}" y1="${pos.y + HEADER_H}" x2="${pos.x + CARD_WIDTH}" y2="${pos.y + HEADER_H}" stroke="#2e3748"/>
+          <text x="${pos.x + 12}" y="${pos.y + 24}" fill="#33c7e8" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="600">${escapeXml(t.fullName)}</text>
           ${rows}
         </g>
       `;
@@ -121,17 +108,38 @@ function buildStandaloneSvg(
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}">
     <defs>
       <marker id="er-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#a35208"/>
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#e5a93c"/>
       </marker>
     </defs>
-    <rect width="100%" height="100%" fill="#f7f4ee"/>
+    <rect width="100%" height="100%" fill="#0c0f14"/>
     ${paths}
     ${nodes}
   </svg>`;
+
   return { svg, width: maxX, height: maxY };
 }
 
-export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
+function initialPositions(tables: SchemaTable[]): Record<string, NodePos> {
+  const cols = Math.max(2, Math.min(3, Math.ceil(Math.sqrt(tables.length))));
+  const out: Record<string, NodePos> = {};
+  tables.forEach((t, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    out[t.fullName] = { x: 40 + col * 320, y: 40 + row * 240 };
+  });
+  return out;
+}
+
+function parseFkTarget(fkTarget: string): { table: string; column: string } | null {
+  const parts = fkTarget.split(".");
+  if (parts.length < 3) return null;
+  return {
+    table: `${parts[0]}.${parts[1]}`,
+    column: parts.slice(2).join("."),
+  };
+}
+
+export function ErDiagram({ tables, onOpenTable }: Props) {
   const [positions, setPositions] = useState<Record<string, NodePos>>(() => initialPositions(tables));
   const [zoom, setZoom] = useState(1);
 
@@ -148,7 +156,15 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
 
   const edges = useMemo(() => {
     const tableMap = new Map(tables.map((t) => [t.fullName, t]));
-    const list: ErEdge[] = [];
+    const list: {
+      id: string;
+      fromTable: string;
+      fromColIdx: number;
+      toTable: string;
+      toColIdx: number;
+      label: string;
+    }[] = [];
+
     tables.forEach((src) => {
       src.columns.forEach((col, colIdx) => {
         if (!col.fkTarget) return;
@@ -156,13 +172,17 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
         if (!parsed) return;
         const dst = tableMap.get(parsed.table);
         if (!dst) return;
-        const toColIdx = Math.max(0, dst.columns.findIndex((c) => c.name === parsed.column));
+        const toColIdx = Math.max(
+          0,
+          dst.columns.findIndex((c) => c.name === parsed.column),
+        );
         list.push({
           id: `${src.fullName}.${col.name}->${parsed.table}.${parsed.column}`,
           fromTable: src.fullName,
           fromColIdx: colIdx,
           toTable: dst.fullName,
           toColIdx,
+          label: `${col.name} → ${parsed.column}`,
         });
       });
     });
@@ -175,12 +195,15 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
     const origin = positions[tableName] ?? { x: 40, y: 40 };
     const startX = startEvent.clientX;
     const startY = startEvent.clientY;
+
     const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / zoom;
+      const dy = (ev.clientY - startY) / zoom;
       setPositions((prev) => ({
         ...prev,
         [tableName]: {
-          x: Math.max(12, Math.round(origin.x + (ev.clientX - startX) / zoom)),
-          y: Math.max(12, Math.round(origin.y + (ev.clientY - startY) / zoom)),
+          x: Math.max(12, Math.round(origin.x + dx)),
+          y: Math.max(12, Math.round(origin.y + dy)),
         },
       }));
     };
@@ -195,7 +218,8 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
   const handleExportPng = () => {
     if (tables.length === 0) return;
     const { svg, width, height } = buildStandaloneSvg(tables, positions, edges);
-    const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const svgUrl = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       const scale = 2;
@@ -223,16 +247,13 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
   };
 
   return (
-    <div className="desk-container">
-      <div className="subview-bar">
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <button type="button" className="btn-outline" onClick={onBackToBriefings}>
-            <ArrowLeft size={14} />
-            <span>Back to Briefings</span>
-          </button>
-          <h2 className="subview-title">
-            ER Relationship Map ({tables.length} tables · {edges.length} links)
-          </h2>
+    <div className="er-wrapper">
+      <div className="results-head">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="results-title">
+            ER SCHEMA DIAGRAM ({tables.length} tables · {edges.length} relationships)
+          </span>
+          <span className="text-meta-mono">Drag tables to arrange</span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -244,9 +265,7 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
           >
             <ZoomOut size={13} />
           </button>
-          <span style={{ fontFamily: "var(--mono)", fontSize: "0.78rem", color: "var(--text-muted)" }}>
-            {Math.round(zoom * 100)}%
-          </span>
+          <span className="text-meta-mono">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
             className="btn-outline"
@@ -264,11 +283,11 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
             }}
           >
             <RotateCcw size={13} />
-            <span>Reset</span>
+            <span>Reset Layout</span>
           </button>
           <button
             type="button"
-            className="btn-primary-sm"
+            className="btn-outline"
             disabled={tables.length === 0}
             onClick={handleExportPng}
           >
@@ -278,12 +297,20 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
         </div>
       </div>
 
-      <div className="er-canvas">
+      <div className="er-canvas-scroll">
         {tables.length === 0 ? (
-          <p style={{ padding: 20, color: "var(--text-muted)" }}>No tables found in connected schema.</p>
+          <p className="text-muted-note" style={{ padding: 20 }}>
+            No tables found in connected schema.
+          </p>
         ) : (
-          <div className="er-stage" style={{ transform: `scale(${zoom})`, transformOrigin: "0 0" }}>
-            <svg className="er-svg" width="1500" height="1000" aria-hidden="true">
+          <div
+            className="er-stage"
+            style={{
+              transform: `scale(${zoom})`,
+              transformOrigin: "0 0",
+            }}
+          >
+            <svg className="er-svg" width="1600" height="1200" aria-hidden="true">
               <defs>
                 <marker
                   id="er-arrow"
@@ -294,22 +321,25 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
                   markerHeight="6"
                   orient="auto-start-reverse"
                 >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warn)" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fk)" />
                 </marker>
               </defs>
+
               {edges.map((edge) => {
                 const pathD = computeEdgePath(edge, positions);
                 if (!pathD) return null;
+
                 return (
-                  <path
-                    key={edge.id}
-                    d={pathD}
-                    fill="none"
-                    stroke="var(--warn)"
-                    strokeWidth="2"
-                    markerEnd="url(#er-arrow)"
-                    opacity="0.88"
-                  />
+                  <g key={edge.id}>
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="var(--fk)"
+                      strokeWidth="1.8"
+                      markerEnd="url(#er-arrow)"
+                      opacity="0.85"
+                    />
+                  </g>
                 );
               })}
             </svg>
@@ -322,27 +352,30 @@ export function ErDiagram({ tables, onOpenTable, onBackToBriefings }: Props) {
                   className="er-node"
                   style={{ left: pos.x, top: pos.y, width: CARD_WIDTH }}
                 >
-                  <div className="er-node-head" onPointerDown={(e) => startDragNode(table.fullName, e)}>
+                  <div
+                    className="er-node-head"
+                    onPointerDown={(e) => startDragNode(table.fullName, e)}
+                  >
                     <span className="er-node-title">{table.fullName}</span>
                     <button
                       type="button"
-                      className="rail-clear-btn"
+                      className="icon-btn"
                       title={`Open ${table.fullName}`}
+                      aria-label={`Open ${table.fullName}`}
                       onClick={() => onOpenTable(table)}
                     >
-                      <Table2 size={13} />
+                      <Table2 size={12} />
                     </button>
                   </div>
-                  <div>
+
+                  <div className="er-node-cols">
                     {table.columns.map((col) => (
                       <div key={col.name} className="er-col-row">
                         <span className="er-col-name">{col.name}</span>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <span className="col-meta">
                           {col.isPk && <span className="badge-pk">PK</span>}
                           {col.fkTarget && <span className="badge-fk">FK</span>}
-                          <span style={{ fontFamily: "var(--mono)", color: "var(--text-muted)" }}>
-                            {col.dataType}
-                          </span>
+                          <span>{col.dataType}</span>
                         </span>
                       </div>
                     ))}

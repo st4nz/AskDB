@@ -164,33 +164,26 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
   const totalPages = data ? Math.max(1, Math.ceil(data.total_rows / data.page_size)) : 1;
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 10,
-          padding: "12px 16px",
-          borderBottom: "1px solid var(--border)",
-          background: "var(--bg-subtle)",
-        }}
-      >
-        <div>
-          <div style={{ fontFamily: "var(--mono)", fontSize: "0.92rem", fontWeight: 700 }}>
+    <div className="table-viewer">
+      <div className="results-head">
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: "var(--text-code)", fontWeight: 600 }}>
             {table.fullName}
-          </div>
+          </span>
           {data && (
-            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+            <span className="text-meta-mono">
               {data.total_rows} total rows · Page {page} of {totalPages}
-              {pkCols.length > 0 ? " · Double-click a cell to edit" : " · Read-only (no PK)"}
-            </div>
+              {pkCols.length > 0 ? " · Double-click cell to edit" : " · No PK (read-only)"}
+            </span>
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-          <button type="button" className="btn-outline" onClick={() => setShowInsert((v) => !v)}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button
+            type="button"
+            className="btn-outline"
+            onClick={() => setShowInsert((v) => !v)}
+          >
             <Plus size={13} />
             <span>Add Row</span>
           </button>
@@ -199,6 +192,7 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
             className="btn-outline"
             disabled={loading || page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
+            aria-label="Previous page"
           >
             <ChevronLeft size={13} />
             <span>Prev</span>
@@ -208,11 +202,17 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
             className="btn-outline"
             disabled={loading || page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
+            aria-label="Next page"
           >
             <span>Next</span>
             <ChevronRight size={13} />
           </button>
-          <button type="button" className="btn-outline" disabled={loading} onClick={() => loadPage(page)}>
+          <button
+            type="button"
+            className="btn-outline"
+            disabled={loading}
+            onClick={() => loadPage(page)}
+          >
             <RefreshCw size={13} />
             <span>Refresh</span>
           </button>
@@ -227,24 +227,15 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
           </button>
           <button type="button" className="btn-outline" onClick={() => onOpenInSql(table)}>
             <Code2 size={13} />
-            <span>SQL</span>
+            <span>Open in SQL</span>
           </button>
         </div>
       </div>
 
-      <div style={{ padding: 14 }}>
+      <div className="results-body">
         {showInsert && (
-          <form
-            onSubmit={handleInsertRow}
-            style={{
-              marginBottom: 14,
-              padding: 14,
-              borderRadius: 8,
-              border: "1px solid var(--border)",
-              background: "var(--bg-subtle)",
-            }}
-          >
-            <div className="settings-grid">
+          <form className="insert-bar" onSubmit={handleInsertRow}>
+            <div className="insert-fields">
               {table.columns.map((col) => (
                 <label key={col.name} className="field">
                   <span>
@@ -262,8 +253,8 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                 </label>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button type="submit" className="btn-primary-sm" disabled={saving}>
+            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+              <button type="submit" className="btn-run" disabled={saving}>
                 <Check size={13} />
                 <span>{saving ? "Saving..." : "Insert Row"}</span>
               </button>
@@ -282,19 +273,17 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
         )}
 
         {!loading && error && (
-          <div className="error-card" style={{ marginBottom: 12 }}>
+          <div className="msg-error" style={{ marginBottom: 10 }}>
             {error}
           </div>
         )}
 
         {!loading && data && data.rows.length === 0 && (
-          <p style={{ margin: "10px 0", color: "var(--text-muted)" }}>
-            Table {table.fullName} has 0 rows.
-          </p>
+          <p className="text-muted-note">Table {table.fullName} has 0 rows.</p>
         )}
 
         {!loading && data && data.rows.length > 0 && (
-          <div className="table-scroll" style={{ maxHeight: 460 }}>
+          <div className="table-scroll" style={{ maxHeight: "100%" }}>
             <table>
               <thead>
                 <tr>
@@ -321,7 +310,7 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                       </th>
                     );
                   })}
-                  {pkCols.length > 0 && <th style={{ width: 110 }}>Actions</th>}
+                  {pkCols.length > 0 && <th style={{ width: 92 }}>Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -362,8 +351,7 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                               />
                               <button
                                 type="button"
-                                className="btn-outline"
-                                style={{ padding: "3px 6px" }}
+                                className="icon-btn"
                                 disabled={saving}
                                 onClick={handleSaveCell}
                                 aria-label="Save cell"
@@ -372,8 +360,7 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                               </button>
                               <button
                                 type="button"
-                                className="btn-outline"
-                                style={{ padding: "3px 6px" }}
+                                className="icon-btn"
                                 onClick={() => setEditingCell(null)}
                                 aria-label="Cancel edit"
                               >
@@ -391,20 +378,18 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                     {pkCols.length > 0 && (
                       <td>
                         {confirmDeleteIdx === rIdx ? (
-                          <div style={{ display: "flex", gap: 6 }}>
+                          <div style={{ display: "flex", gap: 4 }}>
                             <button
                               type="button"
-                              className="btn-danger-isolated"
-                              style={{ marginLeft: 0 }}
+                              className="btn-danger-sm"
                               disabled={saving}
                               onClick={() => handleDeleteRow(row)}
                             >
-                              Confirm
+                              Delete
                             </button>
                             <button
                               type="button"
-                              className="btn-outline"
-                              style={{ padding: "4px 6px" }}
+                              className="icon-btn"
                               onClick={() => setConfirmDeleteIdx(null)}
                             >
                               <X size={12} />
@@ -413,8 +398,7 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                         ) : (
                           <button
                             type="button"
-                            className="btn-outline"
-                            style={{ padding: "4px 8px" }}
+                            className="icon-btn"
                             aria-label="Delete row"
                             onClick={() => setConfirmDeleteIdx(rIdx)}
                           >
