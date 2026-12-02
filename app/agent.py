@@ -1,5 +1,6 @@
 import re
 from collections.abc import Callable
+from time import perf_counter
 
 from openai import OpenAI
 
@@ -36,14 +37,32 @@ def _build_messages(question: str, schema: str, *, allow_sampling: bool = False)
     ]
 
 
-def _complete_sql(client: OpenAI, model: str, messages: list[dict[str, str]]) -> str:
+def _extract_usage(response) -> dict[str, int]:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    return {
+        "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+        "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+        "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
+    }
+
+
+def _complete_sql_with_usage(
+    client: OpenAI, model: str, messages: list[dict[str, str]]
+) -> tuple[str, dict[str, int]]:
     response = client.chat.completions.create(
         model=model,
         temperature=0,
         messages=messages,
     )
     content = response.choices[0].message.content or ""
-    return extract_sql(content)
+    return extract_sql(content), _extract_usage(response)
+
+
+def _complete_sql(client: OpenAI, model: str, messages: list[dict[str, str]]) -> str:
+    sql, _ = _complete_sql_with_usage(client, model, messages)
+    return sql
 
 
 def _create_client(settings) -> OpenAI:
@@ -88,6 +107,8 @@ def run_sql_agent(
     client: OpenAI | None = None
     attempt = 1
     sample_peeks = 0
+    started = perf_counter()
+    token_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
     while attempt <= max_attempts:
         if attempt == 1 and sample_peeks == 0 and initial_generate_fn is not None:
@@ -95,7 +116,9 @@ def run_sql_agent(
         else:
             if client is None:
                 client = _create_client(settings)
-            sql = _complete_sql(client, settings.openai_model, messages)
+            sql, call_usage = _complete_sql_with_usage(client, settings.openai_model, messages)
+            for key in token_totals:
+                token_totals[key] += call_usage[key]
 
         sample_target = _parse_sample_request(sql) if sample_fn is not None and sample_peeks < 2 else None
         if sample_target is not None:
@@ -126,6 +149,13 @@ def run_sql_agent(
                 "columns": result["columns"],
                 "rows": result["rows"],
                 "attempts": attempt,
+                "telemetry": {
+                    "model": settings.openai_model,
+                    "attempts": attempt,
+                    "sample_peeks": sample_peeks,
+                    "latency_ms": round((perf_counter() - started) * 1000, 2),
+                    **token_totals,
+                },
             }
         except Exception as exc:
             if (non_retryable and isinstance(exc, non_retryable)) or attempt == max_attempts:

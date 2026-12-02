@@ -189,3 +189,27 @@ def test_query_returns_422_when_sql_execution_fails(monkeypatch):
     client = TestClient(app)
     r = client.post("/query", json={"question": "list users"})
     assert r.status_code == 422
+
+
+def test_query_includes_telemetry_when_requested(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+    monkeypatch.setattr("app.main.generate_sql", lambda q, s, cfg: "SELECT id FROM users")
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: {"columns": ["id"], "rows": [[1]]},
+    )
+
+    client = TestClient(app)
+    r = client.post("/query", json={"question": "list users", "include_telemetry": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["sql"] == "SELECT id FROM users"
+    assert body["telemetry"]["model"] == "m"
+    assert body["telemetry"]["attempts"] == 1
+    assert body["telemetry"]["latency_ms"] >= 0

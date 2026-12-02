@@ -13,6 +13,7 @@ app = FastAPI(title="Text-to-SQL Agent")
 
 class QueryRequest(BaseModel):
     question: str
+    include_telemetry: bool = False
 
 
 @app.get("/health")
@@ -39,7 +40,10 @@ def query(request: QueryRequest):
             non_retryable=(psycopg.OperationalError,),
             sample_fn=lambda t, c: get_column_samples(settings.database_url, t, c),
         )
-        return {"sql": result["sql"], "columns": result["columns"], "rows": result["rows"]}
+        payload = {"sql": result["sql"], "columns": result["columns"], "rows": result["rows"]}
+        if request.include_telemetry:
+            payload["telemetry"] = result["telemetry"]
+        return payload
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except psycopg.errors.QueryCanceled as exc:

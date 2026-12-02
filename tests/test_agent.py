@@ -63,7 +63,11 @@ def test_run_sql_agent_self_corrects_on_execution_error(monkeypatch):
     )
 
     assert client_inits == 1
-    assert result == {"sql": "SELECT id FROM users", "columns": ["id"], "rows": [[1]], "attempts": 2}
+    assert result["sql"] == "SELECT id FROM users"
+    assert result["columns"] == ["id"]
+    assert result["rows"] == [[1]]
+    assert result["attempts"] == 2
+    assert result["telemetry"]["attempts"] == 2
     assert len(recorded_messages) == 2
     assert 'column "bad_col" does not exist' in recorded_messages[1][-1]["content"]
 
@@ -162,3 +166,42 @@ def test_run_sql_agent_uses_sample_fn_before_sql(monkeypatch):
     assert sample_calls == [("public.orders", "status")]
     assert result["sql"] == "SELECT id FROM orders WHERE status = 'paid'"
     assert "paid" in recorded_messages[1][-1]["content"]
+
+
+def test_run_sql_agent_aggregates_token_and_latency_telemetry(monkeypatch):
+    responses = iter(["SELECT bad FROM users", "SELECT id FROM users"])
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=next(responses)))],
+                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    settings = SimpleNamespace(openai_api_key="k", openai_model="gpt-test", openai_base_url=None)
+
+    def fake_execute(sql):
+        if "bad" in sql:
+            raise RuntimeError("bad column")
+        return {"columns": ["id"], "rows": [[1]]}
+
+    result = run_sql_agent(
+        "list users",
+        "public.users(id integer)",
+        settings,
+        execute_fn=fake_execute,
+        validate_fn=lambda sql: sql,
+    )
+
+    telemetry = result["telemetry"]
+    assert telemetry["model"] == "gpt-test"
+    assert telemetry["attempts"] == 2
+    assert telemetry["prompt_tokens"] == 20
+    assert telemetry["completion_tokens"] == 10
+    assert telemetry["total_tokens"] == 30
+    assert telemetry["latency_ms"] >= 0

@@ -61,6 +61,7 @@ def run_eval_suite(
     executed = 0
     total_attempts = 0
     total_latency_ms = 0.0
+    total_tokens = 0
 
     for case in cases:
         start = perf_counter()
@@ -86,6 +87,8 @@ def run_eval_suite(
                 passed += 1
             total_attempts += outcome["attempts"]
             total_latency_ms += elapsed_ms
+            case_tokens = outcome.get("telemetry", {}).get("total_tokens", 0)
+            total_tokens += case_tokens
             results.append(
                 {
                     "id": case["id"],
@@ -94,6 +97,7 @@ def run_eval_suite(
                     "matched": matched,
                     "attempts": outcome["attempts"],
                     "latency_ms": elapsed_ms,
+                    "total_tokens": case_tokens,
                     "sql": outcome["sql"],
                     "actual_rows": outcome["rows"],
                     "error": None,
@@ -111,6 +115,7 @@ def run_eval_suite(
                     "matched": False,
                     "attempts": max_attempts,
                     "latency_ms": elapsed_ms,
+                    "total_tokens": 0,
                     "sql": None,
                     "actual_rows": None,
                     "error": str(exc),
@@ -126,6 +131,7 @@ def run_eval_suite(
         "execution_rate": round(executed / total, 4) if total else 0.0,
         "avg_attempts": round(total_attempts / total, 2) if total else 0.0,
         "avg_latency_ms": round(total_latency_ms / total, 2) if total else 0.0,
+        "total_tokens": total_tokens,
         "results": results,
     }
 
