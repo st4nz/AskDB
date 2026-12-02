@@ -8,8 +8,8 @@ import openai
 import psycopg
 from pydantic import BaseModel
 
-from app.agent import generate_sql, run_sql_agent, summarize_results
-from app.config import get_settings
+from app.agent import generate_sql, run_sql_agent, summarize_results, test_llm_connection
+from app.config import Settings, get_settings
 from app.db import (
     execute_readonly_query,
     get_column_samples,
@@ -26,10 +26,17 @@ if (FRONTEND_DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 
 
+class LlmOverride(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+    model: str | None = None
+
+
 class QueryRequest(BaseModel):
     question: str
     include_telemetry: bool = False
     explain: bool = False
+    llm: LlmOverride | None = None
 
 
 class SqlRequest(BaseModel):
@@ -49,6 +56,24 @@ class TableRequest(BaseModel):
     schema_name: str = "public"
     page: int = 1
     page_size: int = 50
+
+
+def _resolve_llm_settings(base_settings, override: LlmOverride | None) -> Settings:
+    if override is None:
+        return base_settings
+    base_url = override.base_url.strip() if override.base_url else base_settings.openai_base_url
+    api_key = override.api_key.strip() if override.api_key else base_settings.openai_api_key
+    model = override.model.strip() if override.model else base_settings.openai_model
+    if not api_key:
+        raise ValueError("API key is required")
+    if not model:
+        raise ValueError("Model name is required")
+    return Settings(
+        database_url=base_settings.database_url,
+        openai_api_key=api_key,
+        openai_model=model,
+        openai_base_url=base_url or None,
+    )
 
 
 def _run_with_http_errors(fn, *, fallback_detail: str = "Failed to process query"):
@@ -139,6 +164,15 @@ def table_rows(request: TableRequest):
     return _run_with_http_errors(_exec, fallback_detail="Failed to load table rows")
 
 
+@app.post("/llm/test")
+def llm_test(request: LlmOverride):
+    def _exec():
+        settings = _resolve_llm_settings(get_settings(), request)
+        return test_llm_connection(settings)
+
+    return _run_with_http_errors(_exec, fallback_detail="Failed to reach LLM endpoint")
+
+
 @app.post("/query")
 def query(request: QueryRequest):
     question = request.question.strip()
@@ -146,7 +180,8 @@ def query(request: QueryRequest):
         raise HTTPException(status_code=400, detail="Question must not be empty")
 
     def _exec():
-        settings = get_settings()
+        base_settings = get_settings()
+        settings = _resolve_llm_settings(base_settings, request.llm)
         schema_text = retrieve_relevant_schema(question, get_schema(settings.database_url))
         result = run_sql_agent(
             question,

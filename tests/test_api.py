@@ -347,3 +347,88 @@ def test_table_endpoint_returns_paginated_rows(monkeypatch):
     assert r.status_code == 200
     assert r.json()["total_rows"] == 2
     assert r.json()["rows"] == [[1, "alice@example.com"]]
+
+
+def test_query_uses_custom_llm_override(monkeypatch):
+    captured = {}
+
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db",
+            openai_api_key="env-key",
+            openai_model="env-model",
+            openai_base_url=None,
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+
+    def fake_generate(q, s, cfg):
+        captured["key"] = cfg.openai_api_key
+        captured["model"] = cfg.openai_model
+        captured["base_url"] = cfg.openai_base_url
+        return "SELECT id FROM users"
+
+    monkeypatch.setattr("app.main.generate_sql", fake_generate)
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: {"columns": ["id"], "rows": [[1]]},
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/query",
+        json={
+            "question": "list users",
+            "include_telemetry": True,
+            "llm": {
+                "base_url": "https://openrouter.ai/api/v1",
+                "api_key": "sk-user-secret",
+                "model": "qwen/qwen-2.5-72b",
+            },
+        },
+    )
+    assert r.status_code == 200
+    assert captured == {
+        "key": "sk-user-secret",
+        "model": "qwen/qwen-2.5-72b",
+        "base_url": "https://openrouter.ai/api/v1",
+    }
+    assert r.json()["telemetry"]["model"] == "qwen/qwen-2.5-72b"
+    assert "sk-user-secret" not in r.text
+
+
+def test_llm_test_endpoint_checks_model_connection(monkeypatch):
+    seen = {}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            seen["model"] = kwargs["model"]
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen["api_key"] = kwargs["api_key"]
+            seen["base_url"] = kwargs["base_url"]
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="env-key", openai_model="env-model", openai_base_url=None
+        ),
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/llm/test",
+        json={"base_url": "https://api.example.com/v1", "api_key": "sk-test", "model": "m1"},
+    )
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "model": "m1"}
+    assert seen == {
+        "api_key": "sk-test",
+        "base_url": "https://api.example.com/v1",
+        "model": "m1",
+    }

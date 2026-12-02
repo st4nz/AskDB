@@ -70,6 +70,17 @@ def _create_client(settings) -> OpenAI:
     return OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
 
 
+def test_llm_connection(settings) -> dict:
+    """Verify that the configured OpenAI-compatible endpoint and model respond."""
+    client = _create_client(settings)
+    client.chat.completions.create(
+        model=settings.openai_model,
+        messages=[{"role": "user", "content": "Reply with ok."}],
+        max_tokens=1,
+    )
+    return {"ok": True, "model": settings.openai_model}
+
+
 def generate_sql(question: str, schema: str, settings) -> str:
     """Generate a single SQL query from a natural-language question and schema."""
     client = _create_client(settings)
