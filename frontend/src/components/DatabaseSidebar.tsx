@@ -1,5 +1,16 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Eye, History, Play, RefreshCw, Table2, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  History,
+  Network,
+  Play,
+  RefreshCw,
+  Table2,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import type { HistoryEntry, SchemaTable } from "../types";
 
 interface Props {
@@ -8,6 +19,8 @@ interface Props {
   schemaLoading: boolean;
   history: HistoryEntry[];
   onRefreshSchema: () => void;
+  onOpenDiagram: () => void;
+  onImportCsv: (tableName: string, csvText: string) => Promise<void>;
   onOpenTableTab: (table: SchemaTable) => void;
   onSelectTableSql: (table: SchemaTable) => void;
   onInsertIdentifier: (identifier: string) => void;
@@ -22,6 +35,8 @@ export function DatabaseSidebar({
   schemaLoading,
   history,
   onRefreshSchema,
+  onOpenDiagram,
+  onImportCsv,
   onOpenTableTab,
   onSelectTableSql,
   onInsertIdentifier,
@@ -31,6 +46,11 @@ export function DatabaseSidebar({
 }: Props) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [samples, setSamples] = useState<Record<string, string>>({});
+  const [showImport, setShowImport] = useState(false);
+  const [csvTableName, setCsvTableName] = useState("");
+  const [csvText, setCsvText] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const toggleTable = (fullName: string) => {
     setExpanded((prev) => ({ ...prev, [fullName]: !(prev[fullName] ?? true) }));
@@ -53,22 +73,113 @@ export function DatabaseSidebar({
     }
   };
 
+  const handleCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    const derived = file.name
+      .replace(/\.csv$/i, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (!csvTableName.trim()) {
+      setCsvTableName(derived || "imported_data");
+    }
+    setCsvText(await file.text());
+  };
+
+  const handleImportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!csvTableName.trim() || !csvText.trim()) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      await onImportCsv(csvTableName.trim(), csvText);
+      setCsvTableName("");
+      setCsvText("");
+      setShowImport(false);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <aside className="pane-left" aria-label="Database explorer and history">
       <div className="pane-head">
         <h2>EXPLORER</h2>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onRefreshSchema}
-          title="Reload schema"
-          aria-label="Reload schema"
-        >
-          <RefreshCw size={13} />
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenDiagram}
+            title="Open ER Diagram"
+            aria-label="Open ER Diagram"
+          >
+            <Network size={13} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setShowImport((v) => !v)}
+            title="Import CSV"
+            aria-label="Import CSV"
+          >
+            <Upload size={13} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onRefreshSchema}
+            title="Reload schema"
+            aria-label="Reload schema"
+          >
+            <RefreshCw size={13} />
+          </button>
+        </div>
       </div>
 
       <div className="pane-scroll">
+        {showImport && (
+          <form className="csv-import-card" onSubmit={handleImportSubmit}>
+            <div className="tree-label" style={{ padding: 0, marginBottom: 8 }}>
+              <span>IMPORT CSV TO POSTGRES</span>
+            </div>
+            <label className="field">
+              <span>CSV File</span>
+              <input type="file" accept=".csv,text/csv" onChange={handleCsvFile} required />
+            </label>
+            <label className="field" style={{ marginTop: 8 }}>
+              <span>Target Table Name</span>
+              <input
+                type="text"
+                value={csvTableName}
+                onChange={(e) => setCsvTableName(e.target.value)}
+                placeholder="e.g. sales_2026"
+                required
+              />
+            </label>
+            {importError && (
+              <div className="msg-error" style={{ marginTop: 8 }}>
+                {importError}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+              <button
+                type="submit"
+                className="btn-run"
+                disabled={importing || !csvText || !csvTableName.trim()}
+              >
+                <span>{importing ? "Importing..." : "Import"}</span>
+              </button>
+              <button type="button" className="btn-outline" onClick={() => setShowImport(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="tree-group">
           <div className="tree-label">
             <span>TABLES ({tables.length})</span>

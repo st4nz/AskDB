@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Database, PanelLeft, PanelRight, Settings } from "lucide-react";
-import { askAgent, executeWriteSql, fetchSchema, runReadonlySql, sampleColumn } from "./api";
+import { Database, Network, PanelLeft, PanelRight, Settings } from "lucide-react";
+import { askAgent, executeWriteSql, fetchSchema, importCsvTable, runReadonlySql, sampleColumn } from "./api";
 import { AgentPanel } from "./components/AgentPanel";
 import { DatabaseSidebar } from "./components/DatabaseSidebar";
 import { SqlWorkspace } from "./components/SqlWorkspace";
@@ -273,6 +273,36 @@ export function App() {
     setActiveTabId(id);
   }, [tabs]);
 
+  const openDiagramTab = useCallback(() => {
+    const existing = tabs.find((t) => t.kind === "diagram");
+    if (existing) {
+      setActiveTabId(existing.id);
+      return;
+    }
+    const id = "tab-diagram";
+    setTabs((prev) => [...prev, { id, kind: "diagram", title: "ER Diagram" }]);
+    setActiveTabId(id);
+  }, [tabs]);
+
+  const handleImportCsv = useCallback(
+    async (tableName: string, csvText: string) => {
+      const imported = await importCsvTable(tableName, csvText, "public", activeDbUrl);
+      const raw = await fetchSchema(activeDbUrl);
+      const parsed = parseSchemaText(raw);
+      setTables(parsed);
+      const found = parsed.find((t) => t.fullName === imported.table);
+      if (found) {
+        const id = `tbl-${found.fullName}`;
+        setTabs((prev) => {
+          if (prev.some((t) => t.id === id)) return prev;
+          return [...prev, { id, kind: "table", title: found.fullName, table: found }];
+        });
+        setActiveTabId(id);
+      }
+    },
+    [activeDbUrl],
+  );
+
   const handleAskAgent = useCallback(
     async (question: string) => {
       const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: "user", text: question };
@@ -383,6 +413,15 @@ export function App() {
           <button
             type="button"
             className="pane-toggle"
+            aria-pressed={tabs.some((t) => t.kind === "diagram" && t.id === activeTabId)}
+            onClick={openDiagramTab}
+          >
+            <Network size={14} />
+            <span>ER Diagram</span>
+          </button>
+          <button
+            type="button"
+            className="pane-toggle"
             aria-pressed={tabs.some((t) => t.kind === "settings" && t.id === activeTabId)}
             onClick={openSettingsTab}
           >
@@ -406,6 +445,8 @@ export function App() {
                 schemaLoading={schemaLoading}
                 history={history}
                 onRefreshSchema={loadSchema}
+                onOpenDiagram={openDiagramTab}
+                onImportCsv={handleImportCsv}
                 onOpenTableTab={openTableTab}
                 onSelectTableSql={(table) => {
                   const previewSql = `SELECT * FROM ${table.fullName} LIMIT 50`;
@@ -439,6 +480,7 @@ export function App() {
         <SqlWorkspace
           tabs={tabs}
           activeTabId={activeTabId}
+          tables={tables}
           result={result}
           loading={sqlLoading}
           error={sqlError}
@@ -470,6 +512,7 @@ export function App() {
           onRunSql={handleRunSql}
           onApproveWrite={handleApproveWrite}
           onCancelWrite={() => setPendingWriteSql(null)}
+          onOpenTableTab={openTableTab}
           onOpenTableInSql={openTableInSql}
           onSaveProfile={handleSaveProfile}
           onDeleteProfile={handleDeleteProfile}

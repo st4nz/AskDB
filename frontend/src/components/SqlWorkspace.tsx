@@ -3,15 +3,17 @@ import CodeMirror from "@uiw/react-codemirror";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
-import { Check, Copy, Download, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
+import { Check, Copy, Download, Network, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
 import { downloadCsv, getNumericColumnIndices, sortRows } from "../tableUtils";
 import type { DbProfile, ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
+import { ErDiagram } from "./ErDiagram";
 import { SettingsPanel } from "./SettingsPanel";
 import { TableViewer } from "./TableViewer";
 
 interface Props {
   tabs: WorkspaceTab[];
   activeTabId: string;
+  tables: SchemaTable[];
   result: QueryResult | null;
   loading: boolean;
   error: string | null;
@@ -30,6 +32,7 @@ interface Props {
   onRunSql: (sqlText: string) => void;
   onApproveWrite: (sqlText: string) => void;
   onCancelWrite: () => void;
+  onOpenTableTab: (table: SchemaTable) => void;
   onOpenTableInSql: (table: SchemaTable) => void;
   onSaveProfile: (profile: ModelProfile) => void;
   onDeleteProfile: (id: string) => void;
@@ -42,6 +45,7 @@ interface Props {
 export function SqlWorkspace({
   tabs,
   activeTabId,
+  tables,
   result,
   loading,
   error,
@@ -60,6 +64,7 @@ export function SqlWorkspace({
   onRunSql,
   onApproveWrite,
   onCancelWrite,
+  onOpenTableTab,
   onOpenTableInSql,
   onSaveProfile,
   onDeleteProfile,
@@ -140,6 +145,9 @@ export function SqlWorkspace({
               {tab.kind === "settings" && (
                 <Settings size={12} style={{ color: "var(--accent)" }} aria-hidden="true" />
               )}
+              {tab.kind === "diagram" && (
+                <Network size={12} style={{ color: "var(--accent)" }} aria-hidden="true" />
+              )}
               <span>{tab.title}</span>
               {tabs.length > 1 && (
                 <button
@@ -186,7 +194,9 @@ export function SqlWorkspace({
         )}
       </div>
 
-      {activeTab.kind === "settings" ? (
+      {activeTab.kind === "diagram" ? (
+        <ErDiagram tables={tables} onOpenTable={onOpenTableTab} />
+      ) : activeTab.kind === "settings" ? (
         <SettingsPanel
           profiles={profiles}
           activeProfileId={activeProfileId}

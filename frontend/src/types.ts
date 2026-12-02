@@ -85,6 +85,11 @@ export type WorkspaceTab =
       id: string;
       kind: "settings";
       title: string;
+    }
+  | {
+      id: string;
+      kind: "diagram";
+      title: string;
     };
 
 export interface HistoryEntry {

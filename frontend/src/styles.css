@@ -1116,6 +1116,101 @@ tbody tr:hover td {
   cursor: pointer;
 }
 
+.csv-import-card {
+  margin-bottom: 14px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.er-wrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.er-canvas-scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.er-stage {
+  position: relative;
+  width: 1600px;
+  height: 1200px;
+}
+
+.er-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.er-node {
+  position: absolute;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 6px 20px oklch(0 0 0 / 0.38);
+}
+
+.er-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  user-select: none;
+}
+
+.er-node-head:active {
+  cursor: grabbing;
+}
+
+.er-node-title {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  font-weight: 600;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.er-node-cols {
+  padding: 4px 0;
+}
+
+.er-col-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-label);
+}
+
+.er-col-name {
+  font-family: var(--mono);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kbd-hint {
   font-family: var(--mono);
   font-size: var(--text-label);

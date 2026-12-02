@@ -161,3 +161,17 @@ export function deleteTableRow(
     ...(databaseUrl ? { database_url: databaseUrl } : {}),
   });
 }
+
+export function importCsvTable(
+  tableName: string,
+  csvText: string,
+  schemaName = "public",
+  databaseUrl?: string | null,
+): Promise<{ table: string; columns: string[]; rows_imported: number }> {
+  return postJson("/import/csv", {
+    table_name: tableName,
+    csv_text: csvText,
+    schema_name: schemaName,
+    ...(databaseUrl ? { database_url: databaseUrl } : {}),
+  });
+}
