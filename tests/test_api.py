@@ -475,3 +475,95 @@ def test_schema_and_sql_honor_database_url_override(monkeypatch):
     assert r1.status_code == 200
     assert r2.status_code == 200
     assert seen_dbs == ["postgresql://custom", "postgresql://custom"]
+
+
+def test_sql_write_endpoint_requires_confirm_and_executes(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.execute_write_query",
+        lambda db, sql: {"sql": sql, "rowcount": 1, "columns": [], "rows": []},
+    )
+
+    client = TestClient(app)
+    r_unconfirmed = client.post(
+        "/sql/write", json={"sql": "DELETE FROM users WHERE id = 1", "confirm": False}
+    )
+    assert r_unconfirmed.status_code == 400
+
+    r_ok = client.post(
+        "/sql/write", json={"sql": "DELETE FROM users WHERE id = 1", "confirm": True}
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["rowcount"] == 1
+
+
+def test_table_crud_endpoints_delegate_to_db(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.insert_table_row",
+        lambda db, table, values, schema="public": {"columns": ["id"], "rows": [[5]]},
+    )
+    monkeypatch.setattr(
+        "app.main.update_table_row",
+        lambda db, table, pk, updates, schema="public": {
+            "updated": 1,
+            "columns": ["id", "email"],
+            "rows": [[5, "x@y.com"]],
+        },
+    )
+    monkeypatch.setattr(
+        "app.main.delete_table_row",
+        lambda db, table, pk, schema="public": {"deleted": 1},
+    )
+
+    client = TestClient(app)
+    r1 = client.post("/table/insert", json={"table": "public.users", "values": {"email": "x@y.com"}})
+    r2 = client.post(
+        "/table/update",
+        json={"table": "public.users", "pk": {"id": 5}, "updates": {"email": "x@y.com"}},
+    )
+    r3 = client.post("/table/delete", json={"table": "public.users", "pk": {"id": 5}})
+
+    assert r1.status_code == 200 and r1.json()["rows"] == [[5]]
+    assert r2.status_code == 200 and r2.json()["updated"] == 1
+    assert r3.status_code == 200 and r3.json()["deleted"] == 1
+
+
+def test_query_write_proposal_mode_never_auto_executes(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id integer PK, email text)")
+    monkeypatch.setattr(
+        "app.main.propose_sql",
+        lambda q, s, cfg: "UPDATE users SET email = 'z@co.com' WHERE id = 1",
+    )
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("Write SQL must not execute automatically")
+
+    monkeypatch.setattr("app.main.execute_readonly_query", must_not_run)
+
+    client = TestClient(app)
+    r = client.post(
+        "/query",
+        json={"question": "change user 1 email to z@co.com", "allow_write_proposal": True},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["requires_approval"] is True
+    assert body["sql"] == "UPDATE users SET email = 'z@co.com' WHERE id = 1"
+    assert body["rows"] == []

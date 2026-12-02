@@ -7,11 +7,16 @@ import pytest
 from app.db import (
     apply_row_limit,
     clear_schema_cache,
+    delete_table_row,
     execute_readonly_query,
+    execute_write_query,
     get_column_samples,
     get_schema,
     get_table_rows,
+    insert_table_row,
+    update_table_row,
     validate_readonly_sql,
+    validate_write_sql,
 )
 
 
@@ -393,3 +398,116 @@ def test_get_table_rows_rejects_unknown_table(monkeypatch):
     monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
     with pytest.raises(ValueError, match="Unknown table"):
         get_table_rows("postgresql://test", "nonexistent")
+
+
+def test_validate_write_sql_accepts_dml_with_where_and_rejects_ddl_or_unbounded():
+    assert validate_write_sql("INSERT INTO users(email) VALUES ('a@b.com')") == (
+        "INSERT INTO users(email) VALUES ('a@b.com')"
+    )
+    assert validate_write_sql("UPDATE users SET email = 'x' WHERE id = 1") == (
+        "UPDATE users SET email = 'x' WHERE id = 1"
+    )
+    assert validate_write_sql("DELETE FROM users WHERE id = 1") == (
+        "DELETE FROM users WHERE id = 1"
+    )
+
+    with pytest.raises(ValueError, match="WHERE"):
+        validate_write_sql("DELETE FROM users")
+    with pytest.raises(ValueError, match="WHERE"):
+        validate_write_sql("UPDATE users SET email = 'x'")
+    with pytest.raises(ValueError):
+        validate_write_sql("DROP TABLE users")
+
+
+def test_insert_update_delete_table_row_use_parameterized_pk_queries(monkeypatch):
+    executed = []
+
+    class FakeCursor:
+        def __init__(self):
+            self.rowcount = 1
+            self.description = [("id",), ("email",)]
+            self._rows = []
+
+        def execute(self, query, params=None):
+            q_str = str(query)
+            executed.append((q_str, params))
+            if "information_schema.columns" in q_str:
+                self._rows = [("id",), ("email",)]
+            elif "contype = 'p'" in q_str:
+                self._rows = [("id",)]
+            else:
+                self._rows = [(3, "new@co.com")]
+
+        def fetchall(self):
+            return self._rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            executed.append((sql, None))
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+
+    ins = insert_table_row("postgresql://db", "public.users", {"email": "new@co.com"})
+    assert ins["rows"] == [[3, "new@co.com"]]
+
+    upd = update_table_row(
+        "postgresql://db", "public.users", {"id": 3}, {"email": "updated@co.com"}
+    )
+    assert upd["updated"] == 1
+    assert upd["rows"] == [[3, "new@co.com"]]
+
+    deleted = delete_table_row("postgresql://db", "public.users", {"id": 3})
+    assert deleted == {"deleted": 1}
+
+
+def test_execute_write_query_runs_inside_timeout_transaction(monkeypatch):
+    executed = []
+
+    class FakeCursor:
+        rowcount = 1
+        description = None
+
+        def execute(self, query):
+            executed.append(("cursor", query))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            executed.append(("conn", sql))
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+    res = execute_write_query("postgresql://db", "DELETE FROM users WHERE id = 2")
+    assert res == {"sql": "DELETE FROM users WHERE id = 2", "rowcount": 1, "columns": [], "rows": []}
+    assert executed == [
+        ("conn", "SET LOCAL statement_timeout = 5000"),
+        ("cursor", "DELETE FROM users WHERE id = 2"),
+    ]

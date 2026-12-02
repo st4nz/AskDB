@@ -87,6 +87,23 @@ def generate_sql(question: str, schema: str, settings) -> str:
     return _complete_sql(client, settings.openai_model, _build_messages(question, schema))
 
 
+def propose_sql(question: str, schema: str, settings) -> str:
+    """Generate one read-only or DML (INSERT/UPDATE/DELETE with WHERE) SQL proposal."""
+    client = _create_client(settings)
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a Postgres SQL generator. "
+                "Return only one SQL statement: SELECT, WITH, INSERT, UPDATE (with WHERE), "
+                "or DELETE (with WHERE). No DDL (DROP/ALTER/TRUNCATE), no explanation, no markdown."
+            ),
+        },
+        {"role": "user", "content": f"Database schema:\n{schema}\n\nQuestion:\n{question}"},
+    ]
+    return _complete_sql(client, settings.openai_model, messages)
+
+
 def _parse_sample_request(text: str) -> tuple[str, str] | None:
     match = re.match(r"^SAMPLE:\s*([A-Za-z_][A-Za-z0-9_.]*)$", text.strip(), flags=re.IGNORECASE)
     if not match:

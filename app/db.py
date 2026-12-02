@@ -56,8 +56,7 @@ FORBIDDEN_FUNCTIONS = {
 }
 
 
-def validate_readonly_sql(sql: str) -> str:
-    """Validate that SQL is a single read-only Postgres SELECT/WITH/set-op query."""
+def _parse_single_statement(sql: str) -> tuple[str, exp.Expression]:
     cleaned = sql.strip()
     if cleaned.endswith(";"):
         cleaned = cleaned[:-1].strip()
@@ -73,19 +72,59 @@ def validate_readonly_sql(sql: str) -> str:
         raise ValueError("SQL is empty")
     if len(statements) > 1:
         raise ValueError("Multiple SQL statements are not allowed")
+    return cleaned, statements[0]
 
-    tree = statements[0]
+
+def _check_forbidden_functions(tree: exp.Expression) -> None:
+    for node in tree.walk():
+        if isinstance(node, exp.Func):
+            fn_name = (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
+            if fn_name in FORBIDDEN_FUNCTIONS:
+                raise ValueError(f"Function '{fn_name}' is not allowed")
+
+
+def validate_readonly_sql(sql: str) -> str:
+    """Validate that SQL is a single read-only Postgres SELECT/WITH/set-op query."""
+    cleaned, tree = _parse_single_statement(sql)
     if not isinstance(tree, (exp.Select, exp.SetOperation)):
         raise ValueError("Only read-only SELECT/WITH queries are allowed")
 
     for node in tree.walk():
         if isinstance(node, FORBIDDEN_AST_NODES):
             raise ValueError("Only read-only SELECT queries are allowed")
-        if isinstance(node, exp.Func):
-            fn_name = (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
-            if fn_name in FORBIDDEN_FUNCTIONS:
-                raise ValueError(f"Function '{fn_name}' is not allowed in read-only queries")
+    _check_forbidden_functions(tree)
+    return cleaned
 
+
+WRITE_BLOCKED_AST_NODES = (
+    exp.Drop,
+    exp.Alter,
+    exp.Create,
+    exp.Command,
+    exp.Copy,
+    exp.TruncateTable,
+    exp.Set,
+    exp.Transaction,
+    exp.Commit,
+    exp.Rollback,
+    exp.Into,
+    exp.Lock,
+)
+
+
+def validate_write_sql(sql: str) -> str:
+    """Validate a single human-approved DML statement (INSERT, UPDATE/DELETE with WHERE)."""
+    cleaned, tree = _parse_single_statement(sql)
+    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)):
+        raise ValueError("Only INSERT, UPDATE, or DELETE statements are allowed in write mode")
+
+    if isinstance(tree, (exp.Update, exp.Delete)) and tree.args.get("where") is None:
+        raise ValueError("UPDATE and DELETE statements must include a WHERE clause")
+
+    for node in tree.walk():
+        if isinstance(node, WRITE_BLOCKED_AST_NODES):
+            raise ValueError("DDL and administrative commands are not allowed")
+    _check_forbidden_functions(tree)
     return cleaned
 
 
@@ -326,3 +365,194 @@ def get_table_rows(
                 "columns": columns,
                 "rows": [[_serialize_value(val) for val in row] for row in rows],
             }
+
+
+def _verify_table_columns(
+    cur, table_schema: str, table_name: str, requested_columns: list[str]
+) -> set[str]:
+    cur.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = %s AND table_name = %s
+        """,
+        (table_schema, table_name),
+    )
+    available = {row[0] for row in cur.fetchall()}
+    if not available:
+        raise ValueError(f"Unknown table: {table_schema}.{table_name}")
+    for col in requested_columns:
+        if col not in available:
+            raise ValueError(f"Unknown column: {table_schema}.{table_name}.{col}")
+    return available
+
+
+def _get_pk_columns(cur, table_schema: str, table_name: str) -> list[str]:
+    cur.execute(
+        """
+        SELECT att.attname
+        FROM pg_constraint con
+        JOIN pg_class cls ON cls.oid = con.conrelid
+        JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+        JOIN unnest(con.conkey) WITH ORDINALITY AS ck(attnum, ord) ON true
+        JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ck.attnum
+        WHERE con.contype = 'p'
+          AND ns.nspname = %s
+          AND cls.relname = %s
+        ORDER BY ck.ord
+        """,
+        (table_schema, table_name),
+    )
+    pks = [row[0] for row in cur.fetchall()]
+    if not pks:
+        raise ValueError(f"Table {table_schema}.{table_name} has no primary key")
+    return pks
+
+
+def _build_pk_where(pk_cols: list[str], pk_values: dict) -> tuple[pg_sql.Composed, list]:
+    missing = [col for col in pk_cols if col not in pk_values]
+    if missing:
+        raise ValueError(f"Missing primary key value(s): {', '.join(missing)}")
+    clauses = [
+        pg_sql.SQL("{col} = %s").format(col=pg_sql.Identifier(col)) for col in pk_cols
+    ]
+    return pg_sql.SQL(" AND ").join(clauses), [pk_values[col] for col in pk_cols]
+
+
+def insert_table_row(
+    database_url: str,
+    table: str,
+    values: dict,
+    *,
+    schema: str = "public",
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Insert one row into a verified Postgres table using parameterized values."""
+    if not values:
+        raise ValueError("Insert values must not be empty")
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    table_schema, table_name = _parse_table_ref(table, schema)
+    cols = list(values.keys())
+
+    with psycopg.connect(database_url) as conn:
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            _verify_table_columns(cur, table_schema, table_name, cols)
+            query = pg_sql.SQL(
+                "INSERT INTO {sch}.{tbl} ({cols}) VALUES ({placeholders}) RETURNING *"
+            ).format(
+                sch=pg_sql.Identifier(table_schema),
+                tbl=pg_sql.Identifier(table_name),
+                cols=pg_sql.SQL(", ").join(pg_sql.Identifier(c) for c in cols),
+                placeholders=pg_sql.SQL(", ").join(pg_sql.Placeholder() for _ in cols),
+            )
+            cur.execute(query, [values[c] for c in cols])
+            columns = [desc[0] for desc in cur.description] if cur.description else []
+            rows = cur.fetchall() if cur.description else []
+            return {
+                "columns": columns,
+                "rows": [[_serialize_value(val) for val in row] for row in rows],
+            }
+
+
+def update_table_row(
+    database_url: str,
+    table: str,
+    pk: dict,
+    updates: dict,
+    *,
+    schema: str = "public",
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Update a single row identified by primary key using parameterized values."""
+    if not updates:
+        raise ValueError("Updates must not be empty")
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    table_schema, table_name = _parse_table_ref(table, schema)
+    update_cols = list(updates.keys())
+
+    with psycopg.connect(database_url) as conn:
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            _verify_table_columns(cur, table_schema, table_name, update_cols)
+            pk_cols = _get_pk_columns(cur, table_schema, table_name)
+            where_sql, where_params = _build_pk_where(pk_cols, pk)
+
+            set_sql = pg_sql.SQL(", ").join(
+                pg_sql.SQL("{col} = %s").format(col=pg_sql.Identifier(c)) for c in update_cols
+            )
+            query = pg_sql.SQL(
+                "UPDATE {sch}.{tbl} SET {sets} WHERE {where} RETURNING *"
+            ).format(
+                sch=pg_sql.Identifier(table_schema),
+                tbl=pg_sql.Identifier(table_name),
+                sets=set_sql,
+                where=where_sql,
+            )
+            cur.execute(query, [updates[c] for c in update_cols] + where_params)
+            updated = int(cur.rowcount or 0)
+            columns = [desc[0] for desc in cur.description] if cur.description else []
+            rows = cur.fetchall() if cur.description else []
+            return {
+                "updated": updated,
+                "columns": columns,
+                "rows": [[_serialize_value(val) for val in row] for row in rows],
+            }
+
+
+def delete_table_row(
+    database_url: str,
+    table: str,
+    pk: dict,
+    *,
+    schema: str = "public",
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Delete a single row identified by primary key."""
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    table_schema, table_name = _parse_table_ref(table, schema)
+
+    with psycopg.connect(database_url) as conn:
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            _verify_table_columns(cur, table_schema, table_name, [])
+            pk_cols = _get_pk_columns(cur, table_schema, table_name)
+            where_sql, where_params = _build_pk_where(pk_cols, pk)
+            query = pg_sql.SQL("DELETE FROM {sch}.{tbl} WHERE {where}").format(
+                sch=pg_sql.Identifier(table_schema),
+                tbl=pg_sql.Identifier(table_name),
+                where=where_sql,
+            )
+            cur.execute(query, where_params)
+            return {"deleted": int(cur.rowcount or 0)}
+
+
+def execute_write_query(
+    database_url: str,
+    sql: str,
+    *,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Execute a human-approved INSERT, UPDATE, or DELETE statement."""
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+    safe_sql = validate_write_sql(sql)
+    with psycopg.connect(database_url) as conn:
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            cur.execute(safe_sql)
+            rowcount = int(cur.rowcount or 0)
+            columns = [desc[0] for desc in cur.description] if cur.description else []
+            rows = cur.fetchall() if cur.description else []
+    return {
+        "sql": safe_sql,
+        "rowcount": rowcount,
+        "columns": columns,
+        "rows": [[_serialize_value(val) for val in row] for row in rows],
+    }

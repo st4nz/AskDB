@@ -8,14 +8,19 @@ import openai
 import psycopg
 from pydantic import BaseModel
 
-from app.agent import generate_sql, run_sql_agent, summarize_results, test_llm_connection
+from app.agent import generate_sql, propose_sql, run_sql_agent, summarize_results, test_llm_connection
 from app.config import Settings, get_settings
 from app.db import (
+    delete_table_row,
     execute_readonly_query,
+    execute_write_query,
     get_column_samples,
     get_schema,
     get_table_rows,
+    insert_table_row,
+    update_table_row,
     validate_readonly_sql,
+    validate_write_sql,
 )
 from app.rag import retrieve_relevant_schema
 
@@ -36,7 +41,36 @@ class QueryRequest(BaseModel):
     question: str
     include_telemetry: bool = False
     explain: bool = False
+    allow_write_proposal: bool = False
     llm: LlmOverride | None = None
+    database_url: str | None = None
+
+
+class SqlWriteRequest(BaseModel):
+    sql: str
+    confirm: bool = False
+    database_url: str | None = None
+
+
+class TableInsertRequest(BaseModel):
+    table: str
+    values: dict
+    schema_name: str = "public"
+    database_url: str | None = None
+
+
+class TableUpdateRequest(BaseModel):
+    table: str
+    pk: dict
+    updates: dict
+    schema_name: str = "public"
+    database_url: str | None = None
+
+
+class TableDeleteRequest(BaseModel):
+    table: str
+    pk: dict
+    schema_name: str = "public"
     database_url: str | None = None
 
 
@@ -177,6 +211,60 @@ def run_sql(request: SqlRequest):
     return _run_with_http_errors(_exec, fallback_detail="Failed to execute SQL")
 
 
+@app.post("/sql/write")
+def run_sql_write(request: SqlWriteRequest):
+    if not request.confirm:
+        raise HTTPException(status_code=400, detail="Explicit confirmation (confirm=true) is required")
+
+    def _exec():
+        db_url = _resolve_db_url(request.database_url)
+        started = perf_counter()
+        result = execute_write_query(db_url, request.sql)
+        return {**result, "latency_ms": round((perf_counter() - started) * 1000, 2)}
+
+    return _run_with_http_errors(_exec, fallback_detail="Failed to execute write SQL")
+
+
+@app.post("/table/insert")
+def table_insert(request: TableInsertRequest):
+    return _run_with_http_errors(
+        lambda: insert_table_row(
+            _resolve_db_url(request.database_url),
+            request.table,
+            request.values,
+            schema=request.schema_name,
+        ),
+        fallback_detail="Failed to insert row",
+    )
+
+
+@app.post("/table/update")
+def table_update(request: TableUpdateRequest):
+    return _run_with_http_errors(
+        lambda: update_table_row(
+            _resolve_db_url(request.database_url),
+            request.table,
+            request.pk,
+            request.updates,
+            schema=request.schema_name,
+        ),
+        fallback_detail="Failed to update row",
+    )
+
+
+@app.post("/table/delete")
+def table_delete(request: TableDeleteRequest):
+    return _run_with_http_errors(
+        lambda: delete_table_row(
+            _resolve_db_url(request.database_url),
+            request.table,
+            request.pk,
+            schema=request.schema_name,
+        ),
+        fallback_detail="Failed to delete row",
+    )
+
+
 @app.post("/sample")
 def sample(request: SampleRequest):
     def _exec():
@@ -227,13 +315,31 @@ def query(request: QueryRequest):
         base_settings = get_settings()
         settings = _resolve_llm_settings(base_settings, request.llm, request.database_url)
         schema_text = retrieve_relevant_schema(question, get_schema(settings.database_url))
+
+        initial_fn = generate_sql
+        if request.allow_write_proposal:
+            proposed = propose_sql(question, schema_text, settings)
+            try:
+                validate_readonly_sql(proposed)
+                initial_fn = lambda _q, _s, _c: proposed
+            except ValueError:
+                safe_write = validate_write_sql(proposed)
+                return {
+                    "sql": safe_write,
+                    "columns": [],
+                    "rows": [],
+                    "requires_approval": True,
+                    "answer": "Write SQL proposed. Review it in the editor and click Approve & Execute to apply.",
+                    "followups": [],
+                }
+
         result = run_sql_agent(
             question,
             schema_text,
             settings,
             execute_fn=lambda sql: execute_readonly_query(settings.database_url, sql),
             validate_fn=validate_readonly_sql,
-            initial_generate_fn=generate_sql,
+            initial_generate_fn=initial_fn,
             non_retryable=(psycopg.OperationalError,),
             sample_fn=lambda t, c: get_column_samples(settings.database_url, t, c),
         )
