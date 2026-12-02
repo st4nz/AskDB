@@ -61,11 +61,11 @@ export function TableViewer({ table, onOpenInSql }: Props) {
     <div className="table-viewer">
       <div className="results-head">
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontFamily: "var(--mono)", fontSize: "0.82rem", fontWeight: 600 }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: "var(--text-code)", fontWeight: 600 }}>
             {table.fullName}
           </span>
           {data && (
-            <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontVariantNumeric: "tabular-nums" }}>
+            <span className="text-meta-mono">
               {data.total_rows} total rows · Page {page} of {totalPages}
             </span>
           )}
@@ -132,9 +132,7 @@ export function TableViewer({ table, onOpenInSql }: Props) {
         {!loading && error && <div className="msg-error">{error}</div>}
 
         {!loading && !error && data && data.rows.length === 0 && (
-          <p style={{ margin: "10px 0", color: "var(--text-muted)", fontSize: "0.86rem" }}>
-            Table {table.fullName} has 0 rows.
-          </p>
+          <p className="text-muted-note">Table {table.fullName} has 0 rows.</p>
         )}
 
         {!loading && !error && data && data.rows.length > 0 && (
@@ -161,18 +159,7 @@ export function TableViewer({ table, onOpenInSql }: Props) {
                           {col}
                           {arrow}
                         </div>
-                        {meta && (
-                          <div
-                            style={{
-                              fontSize: "0.68rem",
-                              fontWeight: 400,
-                              fontFamily: "var(--mono)",
-                              color: "var(--text-muted)",
-                            }}
-                          >
-                            {meta}
-                          </div>
-                        )}
+                        {meta && <div className="th-meta">{meta}</div>}
                       </th>
                     );
                   })}
@@ -186,9 +173,7 @@ export function TableViewer({ table, onOpenInSql }: Props) {
                       return (
                         <td key={cIdx} className={isNum ? "num" : undefined}>
                           {cell === null ? (
-                            <span style={{ color: "var(--text-muted)", fontFamily: "var(--mono)" }}>
-                              NULL
-                            </span>
+                            <span className="null-val">NULL</span>
                           ) : (
                             String(cell)
                           )}

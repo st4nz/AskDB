@@ -183,7 +183,7 @@ export function SqlWorkspace({
           <div className="results-panel">
             <div className="results-head">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--text-secondary)" }}>
+                <span className="results-title">
                   {result ? `RESULTS (${result.rows.length} rows)` : "RESULTS"}
                 </span>
                 <div className="segmented" role="group" aria-label="Result view mode">
@@ -209,15 +209,9 @@ export function SqlWorkspace({
                 {viewMode === "chart" && numericColIndices.length > 0 && result && (
                   <select
                     aria-label="Chart metric"
+                    className="chart-select"
                     value={activeMetric}
                     onChange={(e) => setMetricIdx(Number(e.target.value))}
-                    style={{
-                      background: "var(--surface)",
-                      border: "1px solid var(--border)",
-                      borderRadius: 6,
-                      padding: "3px 8px",
-                      fontSize: "0.76rem",
-                    }}
                   >
                     {numericColIndices.map((idx) => (
                       <option key={idx} value={idx}>
@@ -249,7 +243,7 @@ export function SqlWorkspace({
               {!loading && error && <div className="msg-error">{error}</div>}
 
               {!loading && !error && !result && (
-                <p style={{ margin: "6px 0", color: "var(--text-muted)", fontSize: "0.85rem" }}>
+                <p className="text-muted-note">
                   Run a read-only SQL query (⌘/Ctrl + Enter), click a table icon in Explorer to browse rows, or ask the AI Agent.
                 </p>
               )}
@@ -289,9 +283,7 @@ export function SqlWorkspace({
                             return (
                               <td key={cIdx} className={isNum ? "num" : undefined}>
                                 {cell === null ? (
-                                  <span style={{ color: "var(--text-muted)", fontFamily: "var(--mono)" }}>
-                                    NULL
-                                  </span>
+                                  <span className="null-val">NULL</span>
                                 ) : (
                                   String(cell)
                                 )}

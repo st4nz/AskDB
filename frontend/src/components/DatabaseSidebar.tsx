@@ -84,9 +84,7 @@ export function DatabaseSidebar({
           {schemaError && <div className="msg-error">{schemaError}</div>}
 
           {!schemaLoading && !schemaError && tables.length === 0 && (
-            <p style={{ margin: "6px", fontSize: "0.78rem", color: "var(--text-muted)" }}>
-              No tables found.
-            </p>
+            <p className="text-muted-note">No tables found.</p>
           )}
 
           {tables.map((table) => {
@@ -141,7 +139,11 @@ export function DatabaseSidebar({
                             </button>
                             <span className="col-meta">
                               {col.isPk && <span className="badge-pk">PK</span>}
-                              {col.fkTarget && <span title={`-> ${col.fkTarget}`}>FK</span>}
+                              {col.fkTarget && (
+                                <span className="badge-fk" title={`-> ${col.fkTarget}`}>
+                                  FK
+                                </span>
+                              )}
                               <span>{col.dataType}</span>
                               <button
                                 type="button"
@@ -187,31 +189,18 @@ export function DatabaseSidebar({
           </div>
 
           {history.length === 0 ? (
-            <p style={{ margin: "6px", fontSize: "0.78rem", color: "var(--text-muted)" }}>
-              Run SQL or ask the agent to save history.
-            </p>
+            <p className="text-muted-note">Run SQL or ask the agent to save history.</p>
           ) : (
             history.map((entry) => (
               <button
                 key={entry.id}
                 type="button"
-                className="table-row"
-                style={{ width: "100%", border: 0, background: "transparent", cursor: "pointer", textAlign: "left" }}
+                className="table-row history-btn"
                 onClick={() => onSelectHistory(entry)}
               >
                 <div style={{ minWidth: 0, width: "100%" }}>
-                  <div
-                    style={{
-                      fontSize: "0.78rem",
-                      color: "var(--text)",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {entry.label}
-                  </div>
-                  <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontFamily: "var(--mono)" }}>
+                  <div className="history-label">{entry.label}</div>
+                  <div className="text-meta-mono">
                     {entry.rowCount} rows{entry.latencyMs !== undefined ? ` · ${entry.latencyMs} ms` : ""}
                   </div>
                 </div>

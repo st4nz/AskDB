@@ -62,7 +62,7 @@ export function AgentPanel({
       <div className="agent-thread" ref={threadRef}>
         {messages.length === 0 && (
           <div style={{ padding: "6px 2px" }}>
-            <p style={{ margin: "0 0 10px", fontSize: "0.84rem", color: "var(--text-secondary)" }}>
+            <p className="agent-intro">
               Ask a question in plain English. I generate read-only Postgres SQL, validate it, execute it, and push results into the editor.
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -70,8 +70,7 @@ export function AgentPanel({
                 <button
                   key={prompt}
                   type="button"
-                  className="chip"
-                  style={{ textAlign: "left", borderRadius: 8, padding: "7px 10px" }}
+                  className="chip chip-block"
                   onClick={() => onSendQuestion(prompt)}
                 >
                   {prompt}
@@ -123,14 +122,7 @@ export function AgentPanel({
               )}
 
               {msg.telemetry && (
-                <div
-                  style={{
-                    marginTop: 8,
-                    fontSize: "0.72rem",
-                    fontFamily: "var(--mono)",
-                    color: "var(--text-muted)",
-                  }}
-                >
+                <div className="text-meta-mono" style={{ marginTop: 8 }}>
                   {msg.rowCount ?? 0} rows · {msg.telemetry.attempts} attempt(s) ·{" "}
                   {msg.telemetry.latency_ms} ms · {msg.telemetry.total_tokens} tok
                 </div>
