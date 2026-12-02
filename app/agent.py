@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Callable
 from time import perf_counter
@@ -172,3 +173,52 @@ def run_sql_agent(
                 }
             )
             attempt += 1
+
+
+def _parse_summary_json(text: str) -> dict:
+    cleaned = text.strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if fence:
+        cleaned = fence.group(1).strip()
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict) and "answer" in parsed:
+            followups = parsed.get("followups") or []
+            return {
+                "answer": str(parsed["answer"]).strip(),
+                "followups": [str(item).strip() for item in followups[:2] if str(item).strip()],
+            }
+    except json.JSONDecodeError:
+        pass
+    return {"answer": cleaned, "followups": []}
+
+
+def summarize_results(
+    question: str,
+    sql: str,
+    columns: list[str],
+    rows: list[list],
+    settings,
+) -> dict:
+    """Summarize SQL query results into a concise answer and up to 2 follow-up questions."""
+    client = _create_client(settings)
+    preview = json.dumps({"columns": columns, "rows": rows[:20], "total_rows": len(rows)})
+    response = client.chat.completions.create(
+        model=settings.openai_model,
+        temperature=0,
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "Summarize SQL query results strictly from the provided rows. "
+                    'Respond ONLY with JSON: {"answer": "1-2 short sentences", "followups": ["q1", "q2"]}.'
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"Question: {question}\nSQL: {sql}\nResults: {preview}",
+            },
+        ],
+    )
+    content = response.choices[0].message.content or ""
+    return _parse_summary_json(content)

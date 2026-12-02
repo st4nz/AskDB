@@ -3,7 +3,7 @@ import openai
 import psycopg
 from pydantic import BaseModel
 
-from app.agent import generate_sql, run_sql_agent
+from app.agent import generate_sql, run_sql_agent, summarize_results
 from app.config import get_settings
 from app.db import execute_readonly_query, get_column_samples, get_schema, validate_readonly_sql
 from app.rag import retrieve_relevant_schema
@@ -14,6 +14,7 @@ app = FastAPI(title="Text-to-SQL Agent")
 class QueryRequest(BaseModel):
     question: str
     include_telemetry: bool = False
+    explain: bool = False
 
 
 @app.get("/health")
@@ -41,6 +42,12 @@ def query(request: QueryRequest):
             sample_fn=lambda t, c: get_column_samples(settings.database_url, t, c),
         )
         payload = {"sql": result["sql"], "columns": result["columns"], "rows": result["rows"]}
+        if request.explain:
+            summary = summarize_results(
+                question, result["sql"], result["columns"], result["rows"], settings
+            )
+            payload["answer"] = summary["answer"]
+            payload["followups"] = summary["followups"]
         if request.include_telemetry:
             payload["telemetry"] = result["telemetry"]
         return payload

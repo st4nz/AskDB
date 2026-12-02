@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent import extract_sql, generate_sql, run_sql_agent
+from app.agent import extract_sql, generate_sql, run_sql_agent, summarize_results
 
 
 def test_extract_sql_strips_fences():
@@ -205,3 +205,40 @@ def test_run_sql_agent_aggregates_token_and_latency_telemetry(monkeypatch):
     assert telemetry["completion_tokens"] == 10
     assert telemetry["total_tokens"] == 30
     assert telemetry["latency_ms"] >= 0
+
+
+def test_summarize_results_parses_json_and_handles_plain_text_fallback(monkeypatch):
+    responses = iter(
+        [
+            '```json\n{"answer": "Bob spent the most at $99.", "followups": ["Monthly trend?", "Average order?"]}\n```',
+            "Two rows returned with top spend of 99.",
+        ]
+    )
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=next(responses)))]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    settings = SimpleNamespace(openai_api_key="k", openai_model="m", openai_base_url=None)
+
+    first = summarize_results(
+        "top spender",
+        "SELECT email, total FROM ...",
+        ["email", "total"],
+        [["bob@example.com", 99.0]],
+        settings,
+    )
+    assert first == {
+        "answer": "Bob spent the most at $99.",
+        "followups": ["Monthly trend?", "Average order?"],
+    }
+
+    second = summarize_results("top spender", "SELECT 1", ["c"], [[1]], settings)
+    assert second == {"answer": "Two rows returned with top spend of 99.", "followups": []}

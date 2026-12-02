@@ -213,3 +213,32 @@ def test_query_includes_telemetry_when_requested(monkeypatch):
     assert body["telemetry"]["model"] == "m"
     assert body["telemetry"]["attempts"] == 1
     assert body["telemetry"]["latency_ms"] >= 0
+
+
+def test_query_includes_answer_and_followups_when_explain_enabled(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+    monkeypatch.setattr("app.main.generate_sql", lambda q, s, cfg: "SELECT id FROM users")
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: {"columns": ["id"], "rows": [[1]]},
+    )
+    monkeypatch.setattr(
+        "app.main.summarize_results",
+        lambda q, sql, cols, rows, cfg: {
+            "answer": "Found 1 user.",
+            "followups": ["Newest users?"],
+        },
+    )
+
+    client = TestClient(app)
+    r = client.post("/query", json={"question": "list users", "explain": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["answer"] == "Found 1 user."
+    assert body["followups"] == ["Newest users?"]
