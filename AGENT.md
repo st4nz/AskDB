@@ -5,7 +5,7 @@ FastAPI + Postgres service evolving into an **Agentic MCP Data Analyst** (safe S
 ## Architecture
 
 - `frontend/` — React + Vite + TypeScript + CodeMirror 3-pane IDE UI (Left DB Explorer + History, Center SQL Editor + Table/Chart Results, Right AI Agent + bottom chatbox).
-- `app/main.py` & `app/static/index.html` — FastAPI app (`GET /` serves `frontend/dist` when built or static fallback, `GET /health`, `GET /schema`, `POST /sql`, `POST /sample`, `POST /query`) with typed HTTP error mapping (`400`, `422`, `502`, `503`, `504`).
+- `app/main.py` & `app/static/index.html` — FastAPI app (`GET /` serves `frontend/dist` when built or static fallback, `GET /health`, `GET /schema`, `POST /sql`, `POST /sample`, `POST /table`, `POST /query`) with typed HTTP error mapping (`400`, `422`, `502`, `503`, `504`).
 - `app/agent.py` — LLM SQL generation (`generate_sql`, `extract_sql`), multi-attempt retry + sample-peeking + telemetry loop (`run_sql_agent`), and result summarizer (`summarize_results`).
 - `app/db.py` — Postgres `sqlglot` AST read-only guard (`validate_readonly_sql`), row-limit wrapper (`apply_row_limit`), PK/FK schema introspection with TTL cache (`get_schema`, `clear_schema_cache`), distinct column sampling (`get_column_samples`), and read-only execution with `statement_timeout` + JSON type normalization (`execute_readonly_query`).
 - `app/rag.py` — Schema RAG retrieval (`retrieve_relevant_schema` with embedding + lexical scoring and 1-hop FK expansion) plus optional `PgVectorSchemaStore`.
