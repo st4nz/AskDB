@@ -1,0 +1,317 @@
+import { useCallback, useEffect, useState } from "react";
+import { Database, PanelLeft, PanelRight } from "lucide-react";
+import { askAgent, fetchSchema, runReadonlySql, sampleColumn } from "./api";
+import { AgentPanel } from "./components/AgentPanel";
+import { DatabaseSidebar } from "./components/DatabaseSidebar";
+import { SqlWorkspace } from "./components/SqlWorkspace";
+import { parseSchemaText } from "./schemaParser";
+import type { ChatMessage, HistoryEntry, QueryResult, SchemaTable, SqlTab } from "./types";
+
+const HISTORY_KEY = "text2sql_ide_history_v1";
+
+function loadSavedHistory(): HistoryEntry[] {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+export function App() {
+  const [tables, setTables] = useState<SchemaTable[]>([]);
+  const [schemaLoading, setSchemaLoading] = useState(true);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
+
+  const [tabs, setTabs] = useState<SqlTab[]>([
+    { id: "tab-1", title: "query-1.sql", sql: "SELECT * FROM public.users LIMIT 25" },
+  ]);
+  const [activeTabId, setActiveTabId] = useState("tab-1");
+  const [result, setResult] = useState<QueryResult | null>(null);
+  const [sqlLoading, setSqlLoading] = useState(false);
+  const [sqlError, setSqlError] = useState<string | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [agentLoading, setAgentLoading] = useState(false);
+  const [history, setHistory] = useState<HistoryEntry[]>(loadSavedHistory);
+
+  const [showLeft, setShowLeft] = useState(true);
+  const [showRight, setShowRight] = useState(true);
+  const [leftWidth, setLeftWidth] = useState(260);
+  const [rightWidth, setRightWidth] = useState(350);
+  const [editorHeightPct, setEditorHeightPct] = useState(44);
+
+  const loadSchema = useCallback(async () => {
+    setSchemaLoading(true);
+    setSchemaError(null);
+    try {
+      const raw = await fetchSchema();
+      setTables(parseSchemaText(raw));
+    } catch (err) {
+      setSchemaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSchemaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSchema();
+  }, [loadSchema]);
+
+  const pushHistory = useCallback((entry: HistoryEntry) => {
+    setHistory((prev) => {
+      const next = [entry, ...prev.filter((h) => h.sql !== entry.sql || h.label !== entry.label)].slice(0, 20);
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const updateActiveSql = useCallback(
+    (newSql: string) => {
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTabId ? { ...t, sql: newSql } : t)),
+      );
+    },
+    [activeTabId],
+  );
+
+  const handleRunSql = useCallback(
+    async (sqlText: string) => {
+      setSqlLoading(true);
+      setSqlError(null);
+      try {
+        const res = await runReadonlySql(sqlText);
+        setResult(res);
+        pushHistory({
+          id: String(Date.now()),
+          label: sqlText.replace(/\s+/g, " ").trim(),
+          sql: res.sql,
+          rowCount: res.rows.length,
+          latencyMs: res.latency_ms,
+        });
+      } catch (err) {
+        setSqlError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSqlLoading(false);
+      }
+    },
+    [pushHistory],
+  );
+
+  const handleAskAgent = useCallback(
+    async (question: string) => {
+      const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: "user", text: question };
+      setMessages((prev) => [...prev, userMsg]);
+      setAgentLoading(true);
+      setSqlError(null);
+      try {
+        const res = await askAgent(question);
+        updateActiveSql(res.sql);
+        setResult(res);
+        pushHistory({
+          id: `h-${Date.now()}`,
+          label: question,
+          sql: res.sql,
+          rowCount: res.rows.length,
+          latencyMs: res.telemetry?.latency_ms,
+        });
+        const assistantMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          text: res.answer || `Returned ${res.rows.length} row(s).`,
+          sql: res.sql,
+          followups: res.followups,
+          telemetry: res.telemetry,
+          rowCount: res.rows.length,
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+      } catch (err) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `e-${Date.now()}`,
+            role: "error",
+            text: err instanceof Error ? err.message : String(err),
+          },
+        ]);
+      } finally {
+        setAgentLoading(false);
+      }
+    },
+    [pushHistory, updateActiveSql],
+  );
+
+  const startDrag = (mode: "left" | "right" | "horiz") => {
+    const onMove = (ev: MouseEvent) => {
+      if (mode === "left") {
+        setLeftWidth(Math.min(400, Math.max(210, ev.clientX)));
+      } else if (mode === "right") {
+        setRightWidth(Math.min(520, Math.max(280, window.innerWidth - ev.clientX)));
+      } else {
+        const workbenchTop = 44;
+        const workbenchHeight = window.innerHeight - 44 - 26;
+        const pct = ((ev.clientY - workbenchTop) / Math.max(workbenchHeight, 200)) * 100;
+        setEditorHeightPct(Math.min(72, Math.max(22, pct)));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const statusState = agentLoading || sqlLoading ? "busy" : schemaError || sqlError ? "err" : "ok";
+  const statusLabel = agentLoading
+    ? "Agent working..."
+    : sqlLoading
+      ? "Executing SQL..."
+      : schemaError
+        ? "DB Error"
+        : "Postgres Ready";
+
+  return (
+    <div className="ide-root">
+      <header className="ide-titlebar">
+        <div className="ide-brand">
+          <Database size={18} />
+          <h1>Text-to-SQL Agent</h1>
+        </div>
+        <div className="ide-title-actions">
+          <button
+            type="button"
+            className="pane-toggle"
+            aria-pressed={showLeft}
+            onClick={() => setShowLeft((v) => !v)}
+          >
+            <PanelLeft size={14} />
+            <span>Explorer</span>
+          </button>
+          <button
+            type="button"
+            className="pane-toggle"
+            aria-pressed={showRight}
+            onClick={() => setShowRight((v) => !v)}
+          >
+            <PanelRight size={14} />
+            <span>AI Agent</span>
+          </button>
+          <span className="status-pill" data-state={statusState}>
+            <span className="status-dot" aria-hidden="true" />
+            <span>{statusLabel}</span>
+          </span>
+        </div>
+      </header>
+
+      <div className="ide-workbench">
+        {showLeft && (
+          <>
+            <div style={{ width: leftWidth, display: "flex" }}>
+              <DatabaseSidebar
+                tables={tables}
+                schemaError={schemaError}
+                schemaLoading={schemaLoading}
+                history={history}
+                onRefreshSchema={loadSchema}
+                onSelectTableSql={(table) => {
+                  const previewSql = `SELECT * FROM ${table.fullName} LIMIT 50`;
+                  updateActiveSql(previewSql);
+                  handleRunSql(previewSql);
+                }}
+                onInsertIdentifier={(ident) => {
+                  const current = tabs.find((t) => t.id === activeTabId)?.sql ?? "";
+                  const sep = current && !current.endsWith(" ") && !current.endsWith("\n") ? " " : "";
+                  updateActiveSql(current + sep + ident);
+                }}
+                onSampleColumn={async (table, col) => {
+                  const res = await sampleColumn(table.fullName, col, table.schema, 5);
+                  return res.samples;
+                }}
+                onSelectHistory={(entry) => {
+                  updateActiveSql(entry.sql);
+                  handleRunSql(entry.sql);
+                }}
+                onClearHistory={() => {
+                  localStorage.removeItem(HISTORY_KEY);
+                  setHistory([]);
+                }}
+              />
+            </div>
+            <div className="resizer-v" onMouseDown={() => startDrag("left")} role="separator" />
+          </>
+        )}
+
+        <SqlWorkspace
+          tabs={tabs}
+          activeTabId={activeTabId}
+          result={result}
+          loading={sqlLoading}
+          error={sqlError}
+          editorHeightPct={editorHeightPct}
+          onResizeStart={() => startDrag("horiz")}
+          onSelectTab={setActiveTabId}
+          onAddTab={() => {
+            const idx = tabs.length + 1;
+            const id = `tab-${Date.now()}`;
+            setTabs((prev) => [...prev, { id, title: `query-${idx}.sql`, sql: "" }]);
+            setActiveTabId(id);
+          }}
+          onCloseTab={(id) => {
+            setTabs((prev) => {
+              const filtered = prev.filter((t) => t.id !== id);
+              if (id === activeTabId && filtered.length > 0) {
+                setActiveTabId(filtered[0].id);
+              }
+              return filtered;
+            });
+          }}
+          onChangeSql={updateActiveSql}
+          onRunSql={handleRunSql}
+        />
+
+        {showRight && (
+          <>
+            <div className="resizer-v" onMouseDown={() => startDrag("right")} role="separator" />
+            <div style={{ width: rightWidth, display: "flex" }}>
+              <AgentPanel
+                messages={messages}
+                loading={agentLoading}
+                onSendQuestion={handleAskAgent}
+                onApplySql={(sqlText, runNow) => {
+                  updateActiveSql(sqlText);
+                  if (runNow) handleRunSql(sqlText);
+                }}
+                onClearChat={() => setMessages([])}
+              />
+            </div>
+          </>
+        )}
+      </div>
+
+      <footer className="ide-statusbar">
+        <div className="statusbar-group">
+          <span>Read-Only AST Guard</span>
+          <span>Tables: {tables.length}</span>
+          {result && <span>Rows: {result.rows.length}</span>}
+        </div>
+        <div className="statusbar-group">
+          {result?.telemetry && (
+            <>
+              <span>Model: {result.telemetry.model}</span>
+              <span>Tokens: {result.telemetry.total_tokens}</span>
+              <span>{result.telemetry.latency_ms} ms</span>
+            </>
+          )}
+          {!result?.telemetry && result?.latency_ms !== undefined && (
+            <span>{result.latency_ms} ms</span>
+          )}
+          <span>⌘/Ctrl+Enter Run SQL</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

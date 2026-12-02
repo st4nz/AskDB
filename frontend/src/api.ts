@@ -1,0 +1,44 @@
+import type { QueryResult } from "./types";
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.detail || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export async function fetchSchema(): Promise<string> {
+  const res = await fetch("/schema");
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.detail || `Failed to load schema (${res.status})`);
+  }
+  return data.schema as string;
+}
+
+export function askAgent(question: string): Promise<QueryResult> {
+  return postJson<QueryResult>("/query", {
+    question,
+    explain: true,
+    include_telemetry: true,
+  });
+}
+
+export function runReadonlySql(sql: string, maxRows = 200): Promise<QueryResult> {
+  return postJson<QueryResult>("/sql", { sql, max_rows: maxRows });
+}
+
+export function sampleColumn(
+  table: string,
+  column: string,
+  schemaName = "public",
+  limit = 5,
+): Promise<{ table: string; column: string; samples: unknown[] }> {
+  return postJson("/sample", { table, column, schema_name: schemaName, limit });
+}

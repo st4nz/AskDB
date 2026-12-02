@@ -3,6 +3,7 @@ from time import perf_counter
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 import openai
 import psycopg
 from pydantic import BaseModel
@@ -14,6 +15,9 @@ from app.rag import retrieve_relevant_schema
 
 app = FastAPI(title="Text-to-SQL Agent")
 INDEX_HTML = Path(__file__).resolve().parent / "static" / "index.html"
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 
 
 class QueryRequest(BaseModel):
@@ -56,7 +60,9 @@ def _run_with_http_errors(fn, *, fallback_detail: str = "Failed to process query
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return INDEX_HTML.read_text(encoding="utf-8")
+    dist_index = FRONTEND_DIST / "index.html"
+    target = dist_index if dist_index.is_file() else INDEX_HTML
+    return target.read_text(encoding="utf-8")
 
 
 @app.get("/health")
