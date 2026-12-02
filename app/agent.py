@@ -1,39 +1,100 @@
 import re
+from collections.abc import Callable
 
 from openai import OpenAI
 
 
+SYSTEM_PROMPT = (
+    "You are a Postgres SQL generator. "
+    "Return only one read-only SELECT or WITH query. "
+    "No explanation, no markdown."
+)
+
+
 def extract_sql(text: str) -> str:
+    """Extract a single SQL statement from raw or fenced model output."""
     cleaned = text.strip()
     fence = re.search(r"```(?:sql)?\s*(.*?)```", cleaned, flags=re.DOTALL | re.IGNORECASE)
     if fence:
         cleaned = fence.group(1).strip()
-    if cleaned.lower().startswith("sql"):
-        cleaned = cleaned[3:].strip()
+    cleaned = re.sub(r"^sql\s+", "", cleaned, flags=re.IGNORECASE)
     if cleaned.endswith(";"):
         cleaned = cleaned[:-1].strip()
     return cleaned
 
 
-def generate_sql(question: str, schema: str, settings) -> str:
-    client = OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
+def _build_messages(question: str, schema: str) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": f"Database schema:\n{schema}\n\nQuestion:\n{question}"},
+    ]
+
+
+def _complete_sql(client: OpenAI, model: str, messages: list[dict[str, str]]) -> str:
     response = client.chat.completions.create(
-        model=settings.openai_model,
+        model=model,
         temperature=0,
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are a Postgres SQL generator. "
-                    "Return only one read-only SELECT or WITH query. "
-                    "No explanation, no markdown."
-                ),
-            },
-            {
-                "role": "user",
-                "content": f"Database schema:\n{schema}\n\nQuestion:\n{question}",
-            },
-        ],
+        messages=messages,
     )
     content = response.choices[0].message.content or ""
     return extract_sql(content)
+
+
+def _create_client(settings) -> OpenAI:
+    return OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
+
+
+def generate_sql(question: str, schema: str, settings) -> str:
+    """Generate a single SQL query from a natural-language question and schema."""
+    client = _create_client(settings)
+    return _complete_sql(client, settings.openai_model, _build_messages(question, schema))
+
+
+def run_sql_agent(
+    question: str,
+    schema: str,
+    settings,
+    execute_fn: Callable[[str], dict],
+    validate_fn: Callable[[str], str] | None = None,
+    *,
+    max_attempts: int = 3,
+    initial_generate_fn: Callable[[str, str, object], str] | None = None,
+) -> dict:
+    """Generate, validate, and execute SQL, feeding errors back to self-correct."""
+    if max_attempts <= 0:
+        raise ValueError("max_attempts must be positive")
+
+    messages = _build_messages(question, schema)
+    client: OpenAI | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        if attempt == 1 and initial_generate_fn is not None:
+            sql = initial_generate_fn(question, schema, settings)
+        else:
+            if client is None:
+                client = _create_client(settings)
+            sql = _complete_sql(client, settings.openai_model, messages)
+
+        try:
+            safe_sql = validate_fn(sql) if validate_fn is not None else sql
+            result = execute_fn(safe_sql)
+            return {
+                "sql": safe_sql,
+                "columns": result["columns"],
+                "rows": result["rows"],
+                "attempts": attempt,
+            }
+        except Exception as exc:
+            if attempt == max_attempts:
+                raise
+            messages.append({"role": "assistant", "content": sql})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"That SQL failed with error:\n{exc}\n\n"
+                        "Fix the query using only valid tables and columns from the schema. "
+                        "Return only one read-only SELECT or WITH query."
+                    ),
+                }
+            )

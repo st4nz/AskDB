@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from app.agent import generate_sql
+from app.agent import generate_sql, run_sql_agent
 from app.config import get_settings
 from app.db import execute_readonly_query, get_schema, validate_readonly_sql
 
@@ -26,10 +26,15 @@ def query(request: QueryRequest):
     try:
         settings = get_settings()
         schema = get_schema(settings.database_url)
-        sql = generate_sql(question, schema, settings)
-        sql = validate_readonly_sql(sql)
-        result = execute_readonly_query(settings.database_url, sql)
-        return {"sql": sql, "columns": result["columns"], "rows": result["rows"]}
+        result = run_sql_agent(
+            question,
+            schema,
+            settings,
+            execute_fn=lambda sql: execute_readonly_query(settings.database_url, sql),
+            validate_fn=validate_readonly_sql,
+            initial_generate_fn=generate_sql,
+        )
+        return {"sql": result["sql"], "columns": result["columns"], "rows": result["rows"]}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except HTTPException:
