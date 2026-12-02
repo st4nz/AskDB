@@ -1041,6 +1041,81 @@ tbody tr:hover td {
   }
 }
 
+.write-approval-banner {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--fk-tint);
+  border: 1px solid oklch(0.805 0.135 80 / 0.42);
+  color: var(--fk);
+  font-size: var(--text-ui);
+}
+
+.write-proposal-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--fk-tint);
+  color: var(--fk);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.write-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-label);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.insert-bar {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.insert-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.cell-edit-inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cell-edit-inline input {
+  width: 100%;
+  min-width: 80px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--accent);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--text-code);
+}
+
+.btn-danger-sm {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid oklch(0.72 0.175 22 / 0.45);
+  background: var(--err-tint);
+  color: var(--err);
+  font-size: var(--text-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .kbd-hint {
   font-family: var(--mono);
   font-size: var(--text-label);

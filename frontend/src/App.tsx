@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Database, PanelLeft, PanelRight, Settings } from "lucide-react";
-import { askAgent, fetchSchema, runReadonlySql, sampleColumn } from "./api";
+import { askAgent, executeWriteSql, fetchSchema, runReadonlySql, sampleColumn } from "./api";
 import { AgentPanel } from "./components/AgentPanel";
 import { DatabaseSidebar } from "./components/DatabaseSidebar";
 import { SqlWorkspace } from "./components/SqlWorkspace";
 import { parseSchemaText } from "./schemaParser";
 import type {
   ChatMessage,
+  DbProfile,
   HistoryEntry,
   ModelProfile,
   QueryResult,
@@ -17,28 +18,15 @@ import type {
 const HISTORY_KEY = "text2sql_ide_history_v1";
 const MODELS_KEY = "text2sql_models_v1";
 const ACTIVE_MODEL_KEY = "text2sql_active_model_v1";
+const DBS_KEY = "text2sql_dbs_v1";
+const ACTIVE_DB_KEY = "text2sql_active_db_v1";
 
-function loadSavedHistory(): HistoryEntry[] {
+function loadJson<T>(key: string, fallback: T): T {
   try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
-    return [];
-  }
-}
-
-function loadSavedProfiles(): ModelProfile[] {
-  try {
-    return JSON.parse(localStorage.getItem(MODELS_KEY) || "[]");
-  } catch {
-    return [];
-  }
-}
-
-function loadActiveProfileId(): string {
-  try {
-    return localStorage.getItem(ACTIVE_MODEL_KEY) || "";
-  } catch {
-    return "";
+    return fallback;
   }
 }
 
@@ -54,14 +42,21 @@ export function App() {
   const [result, setResult] = useState<QueryResult | null>(null);
   const [sqlLoading, setSqlLoading] = useState(false);
   const [sqlError, setSqlError] = useState<string | null>(null);
+  const [pendingWriteSql, setPendingWriteSql] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [agentLoading, setAgentLoading] = useState(false);
-  const [history, setHistory] = useState<HistoryEntry[]>(loadSavedHistory);
-  const [profiles, setProfiles] = useState<ModelProfile[]>(loadSavedProfiles);
-  const [activeProfileId, setActiveProfileId] = useState<string>(loadActiveProfileId);
+  const [allowWriteProposal, setAllowWriteProposal] = useState(false);
+  const [history, setHistory] = useState<HistoryEntry[]>(() => loadJson(HISTORY_KEY, []));
 
-  const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? null;
+  const [profiles, setProfiles] = useState<ModelProfile[]>(() => loadJson(MODELS_KEY, []));
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => localStorage.getItem(ACTIVE_MODEL_KEY) || "",
+  );
+  const [dbProfiles, setDbProfiles] = useState<DbProfile[]>(() => loadJson(DBS_KEY, []));
+  const [activeDbId, setActiveDbId] = useState<string>(
+    () => localStorage.getItem(ACTIVE_DB_KEY) || "",
+  );
 
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
@@ -69,18 +64,22 @@ export function App() {
   const [rightWidth, setRightWidth] = useState(350);
   const [editorHeightPct, setEditorHeightPct] = useState(44);
 
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? null;
+  const activeDb = dbProfiles.find((d) => d.id === activeDbId) ?? null;
+  const activeDbUrl = activeDb?.databaseUrl ?? null;
+
   const loadSchema = useCallback(async () => {
     setSchemaLoading(true);
     setSchemaError(null);
     try {
-      const raw = await fetchSchema();
+      const raw = await fetchSchema(activeDbUrl);
       setTables(parseSchemaText(raw));
     } catch (err) {
       setSchemaError(err instanceof Error ? err.message : String(err));
     } finally {
       setSchemaLoading(false);
     }
-  }, []);
+  }, [activeDbUrl]);
 
   useEffect(() => {
     loadSchema();
@@ -137,27 +136,25 @@ export function App() {
     [tabs],
   );
 
-  const openTableInSql = useCallback(
-    (table: SchemaTable) => {
-      const sqlText = `SELECT * FROM ${table.fullName} LIMIT 50`;
-      const newTab: WorkspaceTab = {
-        id: `tab-${Date.now()}`,
-        kind: "sql",
-        title: `${table.name}.sql`,
-        sql: sqlText,
-      };
-      setTabs((prev) => [...prev, newTab]);
-      setActiveTabId(newTab.id);
-    },
-    [],
-  );
+  const openTableInSql = useCallback((table: SchemaTable) => {
+    const sqlText = `SELECT * FROM ${table.fullName} LIMIT 50`;
+    const newTab: WorkspaceTab = {
+      id: `tab-${Date.now()}`,
+      kind: "sql",
+      title: `${table.name}.sql`,
+      sql: sqlText,
+    };
+    setTabs((prev) => [...prev, newTab]);
+    setActiveTabId(newTab.id);
+  }, []);
 
   const handleRunSql = useCallback(
     async (sqlText: string) => {
       setSqlLoading(true);
       setSqlError(null);
+      setPendingWriteSql(null);
       try {
-        const res = await runReadonlySql(sqlText);
+        const res = await runReadonlySql(sqlText, 200, activeDbUrl);
         setResult(res);
         pushHistory({
           id: String(Date.now()),
@@ -167,51 +164,64 @@ export function App() {
           latencyMs: res.latency_ms,
         });
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/^(insert|update|delete)\b/i.test(sqlText.trim()) && /read-only/i.test(msg)) {
+          setPendingWriteSql(sqlText.trim());
+        } else {
+          setSqlError(msg);
+        }
+      } finally {
+        setSqlLoading(false);
+      }
+    },
+    [activeDbUrl, pushHistory],
+  );
+
+  const handleApproveWrite = useCallback(
+    async (sqlText: string) => {
+      setSqlLoading(true);
+      setSqlError(null);
+      try {
+        const res = await executeWriteSql(sqlText, activeDbUrl);
+        setPendingWriteSql(null);
+        setResult(res);
+        pushHistory({
+          id: String(Date.now()),
+          label: `[WRITE] ${sqlText.replace(/\s+/g, " ").trim()}`,
+          sql: res.sql,
+          rowCount: res.rowcount ?? res.rows.length,
+          latencyMs: res.latency_ms,
+        });
+      } catch (err) {
         setSqlError(err instanceof Error ? err.message : String(err));
       } finally {
         setSqlLoading(false);
       }
     },
-    [pushHistory],
+    [activeDbUrl, pushHistory],
   );
 
   const handleSaveProfile = useCallback((profile: ModelProfile) => {
     setProfiles((prev) => {
       const exists = prev.some((p) => p.id === profile.id);
       const next = exists ? prev.map((p) => (p.id === profile.id ? profile : p)) : [...prev, profile];
-      try {
-        localStorage.setItem(MODELS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
+      localStorage.setItem(MODELS_KEY, JSON.stringify(next));
       return next;
     });
     setActiveProfileId(profile.id);
-    try {
-      localStorage.setItem(ACTIVE_MODEL_KEY, profile.id);
-    } catch {
-      // Ignore storage quota errors
-    }
+    localStorage.setItem(ACTIVE_MODEL_KEY, profile.id);
   }, []);
 
   const handleDeleteProfile = useCallback(
     (id: string) => {
       setProfiles((prev) => {
         const next = prev.filter((p) => p.id !== id);
-        try {
-          localStorage.setItem(MODELS_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
-        }
+        localStorage.setItem(MODELS_KEY, JSON.stringify(next));
         return next;
       });
       if (activeProfileId === id) {
         setActiveProfileId("");
-        try {
-          localStorage.setItem(ACTIVE_MODEL_KEY, "");
-        } catch {
-          // Ignore storage quota errors
-        }
+        localStorage.setItem(ACTIVE_MODEL_KEY, "");
       }
     },
     [activeProfileId],
@@ -219,11 +229,37 @@ export function App() {
 
   const handleSelectProfile = useCallback((id: string) => {
     setActiveProfileId(id);
-    try {
-      localStorage.setItem(ACTIVE_MODEL_KEY, id);
-    } catch {
-      // Ignore storage quota errors
-    }
+    localStorage.setItem(ACTIVE_MODEL_KEY, id);
+  }, []);
+
+  const handleSaveDbProfile = useCallback((profile: DbProfile) => {
+    setDbProfiles((prev) => {
+      const next = [...prev, profile];
+      localStorage.setItem(DBS_KEY, JSON.stringify(next));
+      return next;
+    });
+    setActiveDbId(profile.id);
+    localStorage.setItem(ACTIVE_DB_KEY, profile.id);
+  }, []);
+
+  const handleDeleteDbProfile = useCallback(
+    (id: string) => {
+      setDbProfiles((prev) => {
+        const next = prev.filter((d) => d.id !== id);
+        localStorage.setItem(DBS_KEY, JSON.stringify(next));
+        return next;
+      });
+      if (activeDbId === id) {
+        setActiveDbId("");
+        localStorage.setItem(ACTIVE_DB_KEY, "");
+      }
+    },
+    [activeDbId],
+  );
+
+  const handleSelectDbProfile = useCallback((id: string) => {
+    setActiveDbId(id);
+    localStorage.setItem(ACTIVE_DB_KEY, id);
   }, []);
 
   const openSettingsTab = useCallback(() => {
@@ -244,26 +280,34 @@ export function App() {
       setAgentLoading(true);
       setSqlError(null);
       try {
-        const res = await askAgent(question, activeProfile);
+        const res = await askAgent(question, activeProfile, activeDbUrl, allowWriteProposal);
         updateActiveSql(res.sql);
-        setResult(res);
-        pushHistory({
-          id: `h-${Date.now()}`,
-          label: question,
-          sql: res.sql,
-          rowCount: res.rows.length,
-          latencyMs: res.telemetry?.latency_ms,
-        });
-        const assistantMsg: ChatMessage = {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          text: res.answer || `Returned ${res.rows.length} row(s).`,
-          sql: res.sql,
-          followups: res.followups,
-          telemetry: res.telemetry,
-          rowCount: res.rows.length,
-        };
-        setMessages((prev) => [...prev, assistantMsg]);
+        if (res.requires_approval) {
+          setPendingWriteSql(res.sql);
+        } else {
+          setPendingWriteSql(null);
+          setResult(res);
+          pushHistory({
+            id: `h-${Date.now()}`,
+            label: question,
+            sql: res.sql,
+            rowCount: res.rows.length,
+            latencyMs: res.telemetry?.latency_ms,
+          });
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            text: res.answer || `Returned ${res.rows.length} row(s).`,
+            sql: res.sql,
+            requiresApproval: res.requires_approval,
+            followups: res.followups,
+            telemetry: res.telemetry,
+            rowCount: res.rows.length,
+          },
+        ]);
       } catch (err) {
         setMessages((prev) => [
           ...prev,
@@ -277,7 +321,7 @@ export function App() {
         setAgentLoading(false);
       }
     },
-    [activeProfile, pushHistory, updateActiveSql],
+    [activeDbUrl, activeProfile, allowWriteProposal, pushHistory, updateActiveSql],
   );
 
   const startDrag = (mode: "left" | "right" | "horiz") => {
@@ -287,8 +331,8 @@ export function App() {
       } else if (mode === "right") {
         setRightWidth(Math.min(520, Math.max(280, window.innerWidth - ev.clientX)));
       } else {
-        const workbenchTop = 44;
-        const workbenchHeight = window.innerHeight - 44 - 26;
+        const workbenchTop = 48;
+        const workbenchHeight = window.innerHeight - 48 - 28;
         const pct = ((ev.clientY - workbenchTop) / Math.max(workbenchHeight, 200)) * 100;
         setEditorHeightPct(Math.min(72, Math.max(22, pct)));
       }
@@ -375,7 +419,7 @@ export function App() {
                   updateActiveSql(current + sep + ident);
                 }}
                 onSampleColumn={async (table, col) => {
-                  const res = await sampleColumn(table.fullName, col, table.schema, 5);
+                  const res = await sampleColumn(table.fullName, col, table.schema, 5, activeDbUrl);
                   return res.samples;
                 }}
                 onSelectHistory={(entry) => {
@@ -398,9 +442,13 @@ export function App() {
           result={result}
           loading={sqlLoading}
           error={sqlError}
+          pendingWriteSql={pendingWriteSql}
           editorHeightPct={editorHeightPct}
           profiles={profiles}
           activeProfileId={activeProfileId}
+          dbProfiles={dbProfiles}
+          activeDbId={activeDbId}
+          activeDbUrl={activeDbUrl}
           onResizeStart={() => startDrag("horiz")}
           onSelectTab={setActiveTabId}
           onAddTab={() => {
@@ -420,10 +468,15 @@ export function App() {
           }}
           onChangeSql={updateActiveSql}
           onRunSql={handleRunSql}
+          onApproveWrite={handleApproveWrite}
+          onCancelWrite={() => setPendingWriteSql(null)}
           onOpenTableInSql={openTableInSql}
           onSaveProfile={handleSaveProfile}
           onDeleteProfile={handleDeleteProfile}
           onSelectProfile={handleSelectProfile}
+          onSaveDbProfile={handleSaveDbProfile}
+          onDeleteDbProfile={handleDeleteDbProfile}
+          onSelectDbProfile={handleSelectDbProfile}
         />
 
         {showRight && (
@@ -435,13 +488,20 @@ export function App() {
                 loading={agentLoading}
                 profiles={profiles}
                 activeProfileId={activeProfileId}
+                allowWriteProposal={allowWriteProposal}
+                onToggleWriteProposal={setAllowWriteProposal}
                 onSelectProfile={handleSelectProfile}
                 onOpenSettings={openSettingsTab}
                 onSendQuestion={handleAskAgent}
-                onApplySql={(sqlText, runNow) => {
+                onApplySql={(sqlText, runNow, isProposal) => {
                   updateActiveSql(sqlText);
-                  if (runNow) handleRunSql(sqlText);
+                  if (isProposal) {
+                    setPendingWriteSql(sqlText);
+                  } else if (runNow) {
+                    handleRunSql(sqlText);
+                  }
                 }}
+                onApproveWrite={handleApproveWrite}
                 onClearChat={() => setMessages([])}
               />
             </div>
@@ -451,7 +511,7 @@ export function App() {
 
       <footer className="ide-statusbar">
         <div className="statusbar-group">
-          <span>Read-Only AST Guard</span>
+          <span>{activeDb ? `DB: ${activeDb.label}` : "DB: .env default"}</span>
           <span>Tables: {tables.length}</span>
           {result && <span>Rows: {result.rows.length}</span>}
         </div>

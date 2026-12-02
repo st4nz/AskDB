@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpLeft, Play, Send, Settings, Sparkles, Trash2 } from "lucide-react";
+import { ArrowUpLeft, Check, Play, Send, Settings, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import type { ChatMessage, ModelProfile } from "../types";
 
 interface Props {
@@ -7,10 +7,13 @@ interface Props {
   loading: boolean;
   profiles: ModelProfile[];
   activeProfileId: string;
+  allowWriteProposal: boolean;
+  onToggleWriteProposal: (allow: boolean) => void;
   onSelectProfile: (id: string) => void;
   onOpenSettings: () => void;
   onSendQuestion: (question: string) => void;
-  onApplySql: (sql: string, runImmediately: boolean) => void;
+  onApplySql: (sql: string, runImmediately: boolean, isProposal?: boolean) => void;
+  onApproveWrite: (sql: string) => void;
   onClearChat: () => void;
 }
 
@@ -25,10 +28,13 @@ export function AgentPanel({
   loading,
   profiles,
   activeProfileId,
+  allowWriteProposal,
+  onToggleWriteProposal,
   onSelectProfile,
   onOpenSettings,
   onSendQuestion,
   onApplySql,
+  onApproveWrite,
   onClearChat,
 }: Props) {
   const [draft, setDraft] = useState("");
@@ -105,6 +111,12 @@ export function AgentPanel({
           }
           return (
             <div key={msg.id} className="msg-assistant">
+              {msg.requiresApproval && (
+                <div className="write-proposal-tag">
+                  <ShieldAlert size={13} />
+                  <span>Write proposal (not executed)</span>
+                </div>
+              )}
               <div style={{ color: "var(--text)" }}>{msg.text}</div>
               {msg.sql && <pre className="msg-sql">{msg.sql}</pre>}
 
@@ -113,19 +125,30 @@ export function AgentPanel({
                   <button
                     type="button"
                     className="btn-outline"
-                    onClick={() => onApplySql(msg.sql!, false)}
+                    onClick={() => onApplySql(msg.sql!, false, msg.requiresApproval)}
                   >
                     <ArrowUpLeft size={12} />
-                    <span>Apply to Editor</span>
+                    <span>Review in Editor</span>
                   </button>
-                  <button
-                    type="button"
-                    className="btn-outline"
-                    onClick={() => onApplySql(msg.sql!, true)}
-                  >
-                    <Play size={12} />
-                    <span>Run</span>
-                  </button>
+                  {msg.requiresApproval ? (
+                    <button
+                      type="button"
+                      className="btn-run"
+                      onClick={() => onApproveWrite(msg.sql!)}
+                    >
+                      <Check size={12} />
+                      <span>Approve &amp; Execute</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => onApplySql(msg.sql!, true)}
+                    >
+                      <Play size={12} />
+                      <span>Run</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -183,6 +206,14 @@ export function AgentPanel({
             aria-label="Ask AI Agent"
             rows={2}
           />
+          <label className="write-toggle">
+            <input
+              type="checkbox"
+              checked={allowWriteProposal}
+              onChange={(e) => onToggleWriteProposal(e.target.checked)}
+            />
+            <span>Propose writes (human approval required)</span>
+          </label>
           <div className="chatbox-foot">
             <div className="chatbox-model-picker">
               <select

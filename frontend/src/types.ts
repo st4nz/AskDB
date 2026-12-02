@@ -27,6 +27,8 @@ export interface QueryResult {
   columns: string[];
   rows: unknown[][];
   latency_ms?: number;
+  rowcount?: number;
+  requires_approval?: boolean;
   answer?: string;
   followups?: string[];
   telemetry?: Telemetry;
@@ -37,6 +39,7 @@ export interface ChatMessage {
   role: "user" | "assistant" | "error";
   text: string;
   sql?: string;
+  requiresApproval?: boolean;
   followups?: string[];
   telemetry?: Telemetry;
   rowCount?: number;
@@ -57,6 +60,12 @@ export interface ModelProfile {
   baseUrl: string;
   apiKey: string;
   model: string;
+}
+
+export interface DbProfile {
+  id: string;
+  label: string;
+  databaseUrl: string;
 }
 
 export type WorkspaceTab =

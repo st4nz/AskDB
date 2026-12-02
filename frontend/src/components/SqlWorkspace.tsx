@@ -3,9 +3,9 @@ import CodeMirror from "@uiw/react-codemirror";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
-import { Check, Copy, Download, Play, Plus, Settings, Table2, X } from "lucide-react";
+import { Check, Copy, Download, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
 import { downloadCsv, getNumericColumnIndices, sortRows } from "../tableUtils";
-import type { ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
+import type { DbProfile, ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
 import { SettingsPanel } from "./SettingsPanel";
 import { TableViewer } from "./TableViewer";
 
@@ -15,19 +15,28 @@ interface Props {
   result: QueryResult | null;
   loading: boolean;
   error: string | null;
+  pendingWriteSql: string | null;
   editorHeightPct: number;
   profiles: ModelProfile[];
   activeProfileId: string;
+  dbProfiles: DbProfile[];
+  activeDbId: string;
+  activeDbUrl: string | null;
   onResizeStart: () => void;
   onSelectTab: (id: string) => void;
   onAddTab: () => void;
   onCloseTab: (id: string) => void;
   onChangeSql: (sqlText: string) => void;
   onRunSql: (sqlText: string) => void;
+  onApproveWrite: (sqlText: string) => void;
+  onCancelWrite: () => void;
   onOpenTableInSql: (table: SchemaTable) => void;
   onSaveProfile: (profile: ModelProfile) => void;
   onDeleteProfile: (id: string) => void;
   onSelectProfile: (id: string) => void;
+  onSaveDbProfile: (profile: DbProfile) => void;
+  onDeleteDbProfile: (id: string) => void;
+  onSelectDbProfile: (id: string) => void;
 }
 
 export function SqlWorkspace({
@@ -36,19 +45,28 @@ export function SqlWorkspace({
   result,
   loading,
   error,
+  pendingWriteSql,
   editorHeightPct,
   profiles,
   activeProfileId,
+  dbProfiles,
+  activeDbId,
+  activeDbUrl,
   onResizeStart,
   onSelectTab,
   onAddTab,
   onCloseTab,
   onChangeSql,
   onRunSql,
+  onApproveWrite,
+  onCancelWrite,
   onOpenTableInSql,
   onSaveProfile,
   onDeleteProfile,
   onSelectProfile,
+  onSaveDbProfile,
+  onDeleteDbProfile,
+  onSelectDbProfile,
 }: Props) {
   const [viewMode, setViewMode] = useState<"table" | "chart">("table");
   const [sortState, setSortState] = useState<{ col: number; asc: boolean }>({ col: -1, asc: true });
@@ -172,12 +190,17 @@ export function SqlWorkspace({
         <SettingsPanel
           profiles={profiles}
           activeProfileId={activeProfileId}
+          dbProfiles={dbProfiles}
+          activeDbId={activeDbId}
           onSaveProfile={onSaveProfile}
           onDeleteProfile={onDeleteProfile}
           onSelectProfile={onSelectProfile}
+          onSaveDbProfile={onSaveDbProfile}
+          onDeleteDbProfile={onDeleteDbProfile}
+          onSelectDbProfile={onSelectDbProfile}
         />
       ) : activeTab.kind === "table" ? (
-        <TableViewer table={activeTab.table} onOpenInSql={onOpenTableInSql} />
+        <TableViewer table={activeTab.table} databaseUrl={activeDbUrl} onOpenInSql={onOpenTableInSql} />
       ) : (
         <>
           <div className="editor-wrap" style={{ height: `${editorHeightPct}%` }}>
@@ -255,6 +278,30 @@ export function SqlWorkspace({
             </div>
 
             <div className="results-body">
+              {pendingWriteSql && (
+                <div className="write-approval-banner">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
+                    <ShieldAlert size={15} />
+                    <span>Write approval required — review before executing</span>
+                  </div>
+                  <pre className="msg-sql">{pendingWriteSql}</pre>
+                  <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn-run"
+                      disabled={loading}
+                      onClick={() => onApproveWrite(pendingWriteSql)}
+                    >
+                      <Check size={13} />
+                      <span>Approve &amp; Execute</span>
+                    </button>
+                    <button type="button" className="btn-outline" onClick={onCancelWrite}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {loading && (
                 <div>
                   <div className="skeleton-bar" style={{ width: "45%", marginBottom: 10 }} />
@@ -264,13 +311,19 @@ export function SqlWorkspace({
 
               {!loading && error && <div className="msg-error">{error}</div>}
 
-              {!loading && !error && !result && (
+              {!loading && !error && !result && !pendingWriteSql && (
                 <p className="text-muted-note">
-                  Run a read-only SQL query (⌘/Ctrl + Enter), click a table icon in Explorer to browse rows, or ask the AI Agent.
+                  Run a read-only SQL query (⌘/Ctrl + Enter), click a table icon in Explorer to browse/edit rows, or ask the AI Agent.
                 </p>
               )}
 
-              {!loading && !error && result && viewMode === "table" && (
+              {!loading && !error && result && result.columns.length === 0 && result.rowcount !== undefined && (
+                <div className="msg-success">
+                  Statement executed — {result.rowcount} row(s) affected.
+                </div>
+              )}
+
+              {!loading && !error && result && result.columns.length > 0 && viewMode === "table" && (
                 <div className="table-scroll">
                   <table>
                     <thead>
