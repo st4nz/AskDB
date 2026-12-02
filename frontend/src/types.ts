@@ -34,15 +34,17 @@ export interface QueryResult {
   telemetry?: Telemetry;
 }
 
-export interface ChatMessage {
+export interface BriefingEntry {
   id: string;
-  role: "user" | "assistant" | "error";
-  text: string;
-  sql?: string;
-  requiresApproval?: boolean;
-  followups?: string[];
+  question: string;
+  answer: string;
+  sql: string;
+  columns: string[];
+  rows: unknown[][];
+  followups: string[];
   telemetry?: Telemetry;
-  rowCount?: number;
+  requiresApproval?: boolean;
+  rowcount?: number;
 }
 
 export interface TablePageResult {
@@ -68,34 +70,10 @@ export interface DbProfile {
   databaseUrl: string;
 }
 
-export type WorkspaceTab =
-  | {
-      id: string;
-      kind: "sql";
-      title: string;
-      sql: string;
-    }
-  | {
-      id: string;
-      kind: "table";
-      title: string;
-      table: SchemaTable;
-    }
-  | {
-      id: string;
-      kind: "settings";
-      title: string;
-    }
-  | {
-      id: string;
-      kind: "diagram";
-      title: string;
-    };
+export type WorkspaceSection = "briefings" | "tables" | "diagram" | "sql" | "csv" | "settings";
 
-export interface HistoryEntry {
+export interface SqlTab {
   id: string;
-  label: string;
+  title: string;
   sql: string;
-  rowCount: number;
-  latencyMs?: number;
 }
