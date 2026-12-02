@@ -1,6 +1,16 @@
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from uuid import UUID
+
 import pytest
 
-from app.db import apply_row_limit, execute_readonly_query, validate_readonly_sql
+from app.db import (
+    apply_row_limit,
+    clear_schema_cache,
+    execute_readonly_query,
+    get_schema,
+    validate_readonly_sql,
+)
 
 
 def test_validate_readonly_accepts_select():
@@ -98,3 +108,117 @@ def test_execute_readonly_query_sets_readonly_timeout_and_limit(monkeypatch):
         ("conn", "SET LOCAL statement_timeout = 2500"),
         ("cursor", "SELECT * FROM (SELECT id FROM users) AS _q LIMIT 50"),
     ]
+
+
+def test_execute_readonly_query_normalizes_postgres_types(monkeypatch):
+    uid = UUID("12345678-1234-5678-1234-567812345678")
+    created = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    day = date(2026, 1, 2)
+
+    class FakeCursor:
+        description = [("id",), ("amount",), ("created_at",), ("day",), ("raw",)]
+
+        def execute(self, sql):
+            pass
+
+        def fetchall(self):
+            return [(uid, Decimal("19.95"), created, day, b"\xab\xcd")]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            pass
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+    result = execute_readonly_query("postgresql://test", "SELECT 1")
+
+    assert result["rows"] == [
+        [
+            "12345678-1234-5678-1234-567812345678",
+            19.95,
+            "2026-01-02T03:04:05+00:00",
+            "2026-01-02",
+            "abcd",
+        ]
+    ]
+
+
+def test_get_schema_includes_primary_and_foreign_keys_and_caches(monkeypatch):
+    clear_schema_cache()
+    connect_calls = 0
+
+    class FakeCursor:
+        def __init__(self):
+            self._rows = []
+
+        def execute(self, query):
+            if "information_schema.columns" in query:
+                self._rows = [
+                    ("public", "users", "id", "integer"),
+                    ("public", "users", "email", "text"),
+                    ("public", "orders", "id", "integer"),
+                    ("public", "orders", "user_id", "integer"),
+                ]
+            elif "contype = 'p'" in query:
+                self._rows = [
+                    ("public", "users", "id"),
+                    ("public", "orders", "id"),
+                ]
+            elif "contype = 'f'" in query:
+                self._rows = [
+                    ("public", "orders", "user_id", "public", "users", "id"),
+                ]
+
+        def fetchall(self):
+            return self._rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_connect(url):
+        nonlocal connect_calls
+        connect_calls += 1
+        return FakeConn()
+
+    monkeypatch.setattr("app.db.psycopg.connect", fake_connect)
+
+    schema_1 = get_schema("postgresql://test")
+    schema_2 = get_schema("postgresql://test")
+
+    assert connect_calls == 1
+    assert schema_1 == schema_2
+    assert schema_1 == (
+        "public.users(id integer PK, email text)\n"
+        "public.orders(id integer PK, user_id integer -> public.users.id)"
+    )
+
+    clear_schema_cache()
+    get_schema("postgresql://test")
+    assert connect_calls == 2

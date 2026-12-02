@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+import openai
+import psycopg
 
 from app.main import app
 
@@ -90,3 +92,100 @@ def test_query_returns_400_when_sql_stays_forbidden(monkeypatch):
     client = TestClient(app)
     r = client.post("/query", json={"question": "drop users"})
     assert r.status_code == 400
+
+
+def test_query_returns_503_when_db_unavailable(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.get_schema",
+        lambda db: (_ for _ in ()).throw(psycopg.OperationalError("connection refused")),
+    )
+
+    client = TestClient(app)
+    r = client.post("/query", json={"question": "list users"})
+    assert r.status_code == 503
+
+
+def test_query_returns_504_on_query_timeout(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+    monkeypatch.setattr("app.main.generate_sql", lambda q, s, cfg: "SELECT id FROM users")
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="SELECT id FROM users"))]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: (_ for _ in ()).throw(psycopg.errors.QueryCanceled("timeout")),
+    )
+
+    client = TestClient(app)
+    r = client.post("/query", json={"question": "list users"})
+    assert r.status_code == 504
+
+
+def test_query_returns_502_on_openai_error(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+    monkeypatch.setattr(
+        "app.main.generate_sql",
+        lambda q, s, cfg: (_ for _ in ()).throw(openai.OpenAIError("upstream failed")),
+    )
+
+    client = TestClient(app)
+    r = client.post("/query", json={"question": "list users"})
+    assert r.status_code == 502
+
+
+def test_query_returns_422_when_sql_execution_fails(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+    monkeypatch.setattr("app.main.generate_sql", lambda q, s, cfg: "SELECT missing FROM users")
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="SELECT missing FROM users"))]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: (_ for _ in ()).throw(psycopg.errors.UndefinedColumn("no such col")),
+    )
+
+    client = TestClient(app)
+    r = client.post("/query", json={"question": "list users"})
+    assert r.status_code == 422

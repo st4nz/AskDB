@@ -1,4 +1,6 @@
 from fastapi import FastAPI, HTTPException
+import openai
+import psycopg
 from pydantic import BaseModel
 
 from app.agent import generate_sql, run_sql_agent
@@ -33,10 +35,19 @@ def query(request: QueryRequest):
             execute_fn=lambda sql: execute_readonly_query(settings.database_url, sql),
             validate_fn=validate_readonly_sql,
             initial_generate_fn=generate_sql,
+            non_retryable=(psycopg.OperationalError,),
         )
         return {"sql": result["sql"], "columns": result["columns"], "rows": result["rows"]}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except psycopg.errors.QueryCanceled as exc:
+        raise HTTPException(status_code=504, detail="Database query timed out") from exc
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=422, detail=f"Generated SQL failed: {exc}") from exc
+    except openai.OpenAIError as exc:
+        raise HTTPException(status_code=502, detail=f"LLM request failed: {exc}") from exc
     except HTTPException:
         raise
     except Exception as exc:

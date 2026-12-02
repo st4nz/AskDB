@@ -59,6 +59,7 @@ def run_sql_agent(
     *,
     max_attempts: int = 3,
     initial_generate_fn: Callable[[str, str, object], str] | None = None,
+    non_retryable: tuple[type[BaseException], ...] = (),
 ) -> dict:
     """Generate, validate, and execute SQL, feeding errors back to self-correct."""
     if max_attempts <= 0:
@@ -85,7 +86,7 @@ def run_sql_agent(
                 "attempts": attempt,
             }
         except Exception as exc:
-            if attempt == max_attempts:
+            if (non_retryable and isinstance(exc, non_retryable)) or attempt == max_attempts:
                 raise
             messages.append({"role": "assistant", "content": sql})
             messages.append(

@@ -1,3 +1,8 @@
+from datetime import date, datetime, time
+from decimal import Decimal
+import time as _time
+from uuid import UUID
+
 import psycopg
 import sqlglot
 from sqlglot import exp
@@ -6,6 +11,9 @@ from sqlglot.errors import ParseError
 
 DEFAULT_MAX_ROWS = 200
 DEFAULT_TIMEOUT_MS = 5000
+DEFAULT_SCHEMA_TTL_SECONDS = 300
+
+_SCHEMA_CACHE: dict[str, tuple[float, str]] = {}
 
 FORBIDDEN_AST_NODES = (
     exp.Insert,
@@ -87,29 +95,106 @@ def apply_row_limit(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> str:
     return f"SELECT * FROM ({sql}) AS _q LIMIT {int(max_rows)}"
 
 
-def get_schema(database_url: str) -> str:
-    query = """
+def clear_schema_cache() -> None:
+    """Clear cached database schema snapshots."""
+    _SCHEMA_CACHE.clear()
+
+
+def _serialize_value(value):
+    """Convert Postgres/Python types into JSON-safe primitives."""
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value) if value.is_finite() else str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    return value
+
+
+def get_schema(
+    database_url: str,
+    *,
+    ttl_seconds: int = DEFAULT_SCHEMA_TTL_SECONDS,
+    use_cache: bool = True,
+) -> str:
+    """Introspect Postgres tables, columns, primary keys, and foreign keys with TTL caching."""
+    now = _time.monotonic()
+    if use_cache and ttl_seconds > 0 and database_url in _SCHEMA_CACHE:
+        cached_at, cached_schema = _SCHEMA_CACHE[database_url]
+        if now - cached_at < ttl_seconds:
+            return cached_schema
+
+    columns_query = """
         SELECT table_schema, table_name, column_name, data_type
         FROM information_schema.columns
         WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
         ORDER BY table_schema, table_name, ordinal_position
     """
+    pk_query = """
+        SELECT ns.nspname, cls.relname, att.attname
+        FROM pg_constraint con
+        JOIN pg_class cls ON cls.oid = con.conrelid
+        JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+        JOIN unnest(con.conkey) AS ck(attnum) ON true
+        JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ck.attnum
+        WHERE con.contype = 'p'
+          AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+    """
+    fk_query = """
+        SELECT
+            ns.nspname,
+            cls.relname,
+            att.attname,
+            fns.nspname,
+            fcls.relname,
+            fatt.attname
+        FROM pg_constraint con
+        JOIN pg_class cls ON cls.oid = con.conrelid
+        JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+        JOIN unnest(con.conkey) WITH ORDINALITY AS ck(attnum, ord) ON true
+        JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ck.attnum
+        JOIN pg_class fcls ON fcls.oid = con.confrelid
+        JOIN pg_namespace fns ON fns.oid = fcls.relnamespace
+        JOIN unnest(con.confkey) WITH ORDINALITY AS fk(attnum, ord) ON fk.ord = ck.ord
+        JOIN pg_attribute fatt ON fatt.attrelid = con.confrelid AND fatt.attnum = fk.attnum
+        WHERE con.contype = 'f'
+          AND ns.nspname NOT IN ('pg_catalog', 'information_schema')
+        ORDER BY ns.nspname, cls.relname, att.attnum
+    """
     with psycopg.connect(database_url) as conn:
         with conn.cursor() as cur:
-            cur.execute(query)
-            rows = cur.fetchall()
+            cur.execute(columns_query)
+            column_rows = cur.fetchall()
+            cur.execute(pk_query)
+            pk_rows = cur.fetchall()
+            cur.execute(fk_query)
+            fk_rows = cur.fetchall()
+
+    primary_keys = {(schema, table, col) for schema, table, col in pk_rows}
+    foreign_keys = {
+        (schema, table, col): f"{ref_schema}.{ref_table}.{ref_col}"
+        for schema, table, col, ref_schema, ref_table, ref_col in fk_rows
+    }
 
     tables: dict[tuple[str, str], list[str]] = {}
-    for schema, table, column, data_type in rows:
-        tables.setdefault((schema, table), []).append(f"{column} {data_type}")
+    for schema, table, column, data_type in column_rows:
+        parts = [f"{column} {data_type}"]
+        if (schema, table, column) in primary_keys:
+            parts.append("PK")
+        if (schema, table, column) in foreign_keys:
+            parts.append(f"-> {foreign_keys[(schema, table, column)]}")
+        tables.setdefault((schema, table), []).append(" ".join(parts))
 
-    if not tables:
-        return "No tables found."
-
-    lines = []
-    for (schema, table), columns in tables.items():
-        lines.append(f"{schema}.{table}({', '.join(columns)})")
-    return "\n".join(lines)
+    result = (
+        "\n".join(f"{schema}.{table}({', '.join(cols)})" for (schema, table), cols in tables.items())
+        if tables
+        else "No tables found."
+    )
+    if use_cache and ttl_seconds > 0:
+        _SCHEMA_CACHE[database_url] = (_time.monotonic(), result)
+    return result
 
 
 def execute_readonly_query(
@@ -131,4 +216,7 @@ def execute_readonly_query(
             cur.execute(bounded_sql)
             columns = [desc[0] for desc in cur.description] if cur.description else []
             rows = cur.fetchall() if cur.description else []
-    return {"columns": columns, "rows": [list(row) for row in rows]}
+    return {
+        "columns": columns,
+        "rows": [[_serialize_value(val) for val in row] for row in rows],
+    }
