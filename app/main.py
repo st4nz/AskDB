@@ -1,4 +1,5 @@
 from pathlib import Path
+from time import perf_counter
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
@@ -21,6 +22,38 @@ class QueryRequest(BaseModel):
     explain: bool = False
 
 
+class SqlRequest(BaseModel):
+    sql: str
+    max_rows: int = 200
+
+
+class SampleRequest(BaseModel):
+    table: str
+    column: str
+    schema_name: str = "public"
+    limit: int = 5
+
+
+def _run_with_http_errors(fn, *, fallback_detail: str = "Failed to process query"):
+    """Map domain, database, and LLM errors to consistent HTTP status codes."""
+    try:
+        return fn()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except psycopg.errors.QueryCanceled as exc:
+        raise HTTPException(status_code=504, detail="Database query timed out") from exc
+    except psycopg.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=422, detail=f"Generated SQL failed: {exc}") from exc
+    except openai.OpenAIError as exc:
+        raise HTTPException(status_code=502, detail=f"LLM request failed: {exc}") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=fallback_detail) from exc
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     return INDEX_HTML.read_text(encoding="utf-8")
@@ -33,13 +66,43 @@ def health():
 
 @app.get("/schema")
 def schema():
-    try:
+    return _run_with_http_errors(
+        lambda: {"schema": get_schema(get_settings().database_url)},
+        fallback_detail="Failed to load schema",
+    )
+
+
+@app.post("/sql")
+def run_sql(request: SqlRequest):
+    def _exec():
         settings = get_settings()
-        return {"schema": get_schema(settings.database_url)}
-    except psycopg.OperationalError as exc:
-        raise HTTPException(status_code=503, detail="Database unavailable") from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail="Failed to load schema") from exc
+        safe_sql = validate_readonly_sql(request.sql)
+        started = perf_counter()
+        result = execute_readonly_query(settings.database_url, safe_sql, max_rows=request.max_rows)
+        return {
+            "sql": safe_sql,
+            "columns": result["columns"],
+            "rows": result["rows"],
+            "latency_ms": round((perf_counter() - started) * 1000, 2),
+        }
+
+    return _run_with_http_errors(_exec, fallback_detail="Failed to execute SQL")
+
+
+@app.post("/sample")
+def sample(request: SampleRequest):
+    def _exec():
+        settings = get_settings()
+        samples = get_column_samples(
+            settings.database_url,
+            request.table,
+            request.column,
+            schema=request.schema_name,
+            limit=request.limit,
+        )
+        return {"table": request.table, "column": request.column, "samples": samples}
+
+    return _run_with_http_errors(_exec, fallback_detail="Failed to sample column")
 
 
 @app.post("/query")
@@ -48,12 +111,12 @@ def query(request: QueryRequest):
     if not question:
         raise HTTPException(status_code=400, detail="Question must not be empty")
 
-    try:
+    def _exec():
         settings = get_settings()
-        schema = retrieve_relevant_schema(question, get_schema(settings.database_url))
+        schema_text = retrieve_relevant_schema(question, get_schema(settings.database_url))
         result = run_sql_agent(
             question,
-            schema,
+            schema_text,
             settings,
             execute_fn=lambda sql: execute_readonly_query(settings.database_url, sql),
             validate_fn=validate_readonly_sql,
@@ -71,17 +134,5 @@ def query(request: QueryRequest):
         if request.include_telemetry:
             payload["telemetry"] = result["telemetry"]
         return payload
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except psycopg.errors.QueryCanceled as exc:
-        raise HTTPException(status_code=504, detail="Database query timed out") from exc
-    except psycopg.OperationalError as exc:
-        raise HTTPException(status_code=503, detail="Database unavailable") from exc
-    except psycopg.Error as exc:
-        raise HTTPException(status_code=422, detail=f"Generated SQL failed: {exc}") from exc
-    except openai.OpenAIError as exc:
-        raise HTTPException(status_code=502, detail=f"LLM request failed: {exc}") from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail="Failed to process query") from exc
+
+    return _run_with_http_errors(_exec)

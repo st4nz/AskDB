@@ -265,3 +265,59 @@ def test_schema_endpoint_returns_schema(monkeypatch):
     r = client.get("/schema")
     assert r.status_code == 200
     assert r.json() == {"schema": "public.users(id integer PK)"}
+
+
+def test_sql_endpoint_executes_readonly_sql(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql, max_rows=200: {"columns": ["id"], "rows": [[1]]},
+    )
+
+    client = TestClient(app)
+    r = client.post("/sql", json={"sql": "SELECT id FROM users;"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["sql"] == "SELECT id FROM users"
+    assert body["columns"] == ["id"]
+    assert body["rows"] == [[1]]
+    assert body["latency_ms"] >= 0
+
+
+def test_sql_endpoint_rejects_mutations(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    client = TestClient(app)
+    r = client.post("/sql", json={"sql": "DROP TABLE users"})
+    assert r.status_code == 400
+
+
+def test_sample_endpoint_returns_column_values(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.get_column_samples",
+        lambda db, table, column, schema="public", limit=5: ["alice@example.com"],
+    )
+
+    client = TestClient(app)
+    r = client.post("/sample", json={"table": "public.users", "column": "email"})
+    assert r.status_code == 200
+    assert r.json() == {
+        "table": "public.users",
+        "column": "email",
+        "samples": ["alice@example.com"],
+    }
