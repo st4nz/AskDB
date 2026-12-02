@@ -4,13 +4,14 @@ FastAPI + Postgres service evolving into an **Agentic MCP Data Analyst** (safe S
 
 ## Architecture
 
-- `app/main.py` — FastAPI app (`GET /health`, `POST /query`) with typed HTTP error mapping (`400` invalid input/SQL, `422` SQL execution failure after retries, `502` LLM error, `503` DB down, `504` query timeout).
-- `app/agent.py` — LLM SQL generation (`generate_sql`, `extract_sql`) and multi-attempt error-feedback retry loop (`run_sql_agent`).
-- `app/db.py` — Postgres `sqlglot` AST read-only guard (`validate_readonly_sql`), row-limit wrapper (`apply_row_limit`), PK/FK schema introspection with TTL cache (`get_schema`, `clear_schema_cache`), and read-only execution with `statement_timeout` + JSON type normalization (`execute_readonly_query`).
-- `app/mcp_server.py` — MCP server (`MCPServer`) exposing `describe_schema`, `run_readonly_sql`, and `ask_database` tools over stdio for Claude/Cursor.
-- `app/eval.py` & `evals/cases.json` — Automated SQL eval harness measuring execution rate, exact result match, attempts, and latency.
+- `app/main.py` & `app/static/index.html` — FastAPI app (`GET /` web playground, `GET /health`, `GET /schema`, `POST /query`) with typed HTTP error mapping (`400`, `422`, `502`, `503`, `504`) and optional `explain` + `include_telemetry`.
+- `app/agent.py` — LLM SQL generation (`generate_sql`, `extract_sql`), multi-attempt retry + sample-peeking + telemetry loop (`run_sql_agent`), and result summarizer (`summarize_results`).
+- `app/db.py` — Postgres `sqlglot` AST read-only guard (`validate_readonly_sql`), row-limit wrapper (`apply_row_limit`), PK/FK schema introspection with TTL cache (`get_schema`, `clear_schema_cache`), distinct column sampling (`get_column_samples`), and read-only execution with `statement_timeout` + JSON type normalization (`execute_readonly_query`).
+- `app/rag.py` — Schema RAG retrieval (`retrieve_relevant_schema` with embedding + lexical scoring and 1-hop FK expansion) plus optional `PgVectorSchemaStore`.
+- `app/mcp_server.py` — MCP server (`MCPServer`) exposing `describe_schema`, `sample_column`, `run_readonly_sql`, and `ask_database` tools over stdio for Claude/Cursor.
+- `app/eval.py` & `evals/cases.json` — Automated SQL eval harness measuring execution rate, exact result match, attempts, tokens, and latency.
 - `app/config.py` — Environment config (`DATABASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`).
-- `tests/` — Unit and API tests (`test_agent.py`, `test_api.py`, `test_config.py`, `test_db.py`, `test_mcp_server.py`, `test_eval.py`).
+- `tests/` — Unit and API tests (`test_agent.py`, `test_api.py`, `test_config.py`, `test_db.py`, `test_mcp_server.py`, `test_eval.py`, `test_rag.py`).
 
 ## Commands
 
@@ -34,4 +35,5 @@ FastAPI + Postgres service evolving into an **Agentic MCP Data Analyst** (safe S
 - [x] Self-healing multi-attempt SQL retry loop (`run_sql_agent`)
 - [x] PK/FK-aware schema introspection, 300s TTL cache, JSON-safe row serialization, typed HTTP errors
 - [x] MCP server interface (`app/mcp_server.py`) + automated SQL eval harness (`app/eval.py`)
-- [ ] **Next:** Schema RAG (`pgvector` table/example retrieval) + natural-language insight synthesis
+- [x] Column sample-value explorer (`get_column_samples`, `sample_column`) + Schema RAG & `pgvector` store (`app/rag.py`)
+- [x] Token/latency telemetry, NL result summarizer (`summarize_results`), and web playground (`GET /`)
