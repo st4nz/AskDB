@@ -223,6 +223,10 @@ def execute_readonly_query(
     }
 
 
+def _parse_table_ref(table: str, schema: str = "public") -> tuple[str, str]:
+    return table.split(".", 1) if "." in table else (schema, table)
+
+
 def get_column_samples(
     database_url: str,
     table: str,
@@ -238,7 +242,7 @@ def get_column_samples(
     if timeout_ms <= 0:
         raise ValueError("timeout_ms must be positive")
 
-    table_schema, table_name = table.split(".", 1) if "." in table else (schema, table)
+    table_schema, table_name = _parse_table_ref(table, schema)
 
     with psycopg.connect(database_url) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
@@ -264,3 +268,61 @@ def get_column_samples(
             )
             cur.execute(sample_query, (int(limit),))
             return [_serialize_value(row[0]) for row in cur.fetchall()]
+
+
+def get_table_rows(
+    database_url: str,
+    table: str,
+    *,
+    schema: str = "public",
+    page: int = 1,
+    page_size: int = 50,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Return paginated rows and total count for a verified Postgres table."""
+    if page < 1:
+        raise ValueError("page must be >= 1")
+    if page_size <= 0 or page_size > 200:
+        raise ValueError("page_size must be between 1 and 200")
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    table_schema, table_name = _parse_table_ref(table, schema)
+    offset = (page - 1) * page_size
+
+    with psycopg.connect(database_url) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = %s AND table_name = %s
+                """,
+                (table_schema, table_name),
+            )
+            if cur.fetchone() is None:
+                raise ValueError(f"Unknown table: {table_schema}.{table_name}")
+
+            sch_id = pg_sql.Identifier(table_schema)
+            tbl_id = pg_sql.Identifier(table_name)
+            cur.execute(pg_sql.SQL("SELECT COUNT(*) FROM {sch}.{tbl}").format(sch=sch_id, tbl=tbl_id))
+            total_rows = int(cur.fetchone()[0])
+
+            cur.execute(
+                pg_sql.SQL("SELECT * FROM {sch}.{tbl} LIMIT %s OFFSET %s").format(
+                    sch=sch_id, tbl=tbl_id
+                ),
+                (int(page_size), int(offset)),
+            )
+            columns = [desc[0] for desc in cur.description] if cur.description else []
+            rows = cur.fetchall() if cur.description else []
+            return {
+                "table": f"{table_schema}.{table_name}",
+                "page": page,
+                "page_size": page_size,
+                "total_rows": total_rows,
+                "columns": columns,
+                "rows": [[_serialize_value(val) for val in row] for row in rows],
+            }

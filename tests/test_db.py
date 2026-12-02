@@ -10,6 +10,7 @@ from app.db import (
     execute_readonly_query,
     get_column_samples,
     get_schema,
+    get_table_rows,
     validate_readonly_sql,
 )
 
@@ -302,3 +303,93 @@ def test_get_column_samples_rejects_unknown_column(monkeypatch):
     monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
     with pytest.raises(ValueError, match="Unknown column"):
         get_column_samples("postgresql://test", "orders", "nonexistent")
+
+
+def test_get_table_rows_paginates_and_serializes(monkeypatch):
+    queries = []
+
+    class FakeCursor:
+        def __init__(self):
+            self._rows = []
+            self.description = [("id",), ("amount",)]
+
+        def execute(self, query, params=None):
+            q_str = str(query)
+            queries.append((q_str, params))
+            if "information_schema.tables" in q_str:
+                self._rows = [(1,)]
+            elif "COUNT(*)" in q_str:
+                self._rows = [(120,)]
+            else:
+                self._rows = [(51, Decimal("42.50"))]
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self):
+            return self._rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            pass
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+    res = get_table_rows("postgresql://test", "public.orders", page=2, page_size=50)
+
+    assert res == {
+        "table": "public.orders",
+        "page": 2,
+        "page_size": 50,
+        "total_rows": 120,
+        "columns": ["id", "amount"],
+        "rows": [[51, 42.5]],
+    }
+    assert queries[0][1] == ("public", "orders")
+    assert queries[2][1] == (50, 50)
+
+
+def test_get_table_rows_rejects_unknown_table(monkeypatch):
+    class FakeCursor:
+        def execute(self, query, params=None):
+            pass
+
+        def fetchone(self):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            pass
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+    with pytest.raises(ValueError, match="Unknown table"):
+        get_table_rows("postgresql://test", "nonexistent")

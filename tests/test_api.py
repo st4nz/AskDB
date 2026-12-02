@@ -321,3 +321,29 @@ def test_sample_endpoint_returns_column_values(monkeypatch):
         "column": "email",
         "samples": ["alice@example.com"],
     }
+
+
+def test_table_endpoint_returns_paginated_rows(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.get_table_rows",
+        lambda db, table, schema="public", page=1, page_size=50: {
+            "table": "public.users",
+            "page": page,
+            "page_size": page_size,
+            "total_rows": 2,
+            "columns": ["id", "email"],
+            "rows": [[1, "alice@example.com"]],
+        },
+    )
+
+    client = TestClient(app)
+    r = client.post("/table", json={"table": "public.users", "page": 1, "page_size": 50})
+    assert r.status_code == 200
+    assert r.json()["total_rows"] == 2
+    assert r.json()["rows"] == [[1, "alice@example.com"]]

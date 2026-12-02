@@ -10,7 +10,13 @@ from pydantic import BaseModel
 
 from app.agent import generate_sql, run_sql_agent, summarize_results
 from app.config import get_settings
-from app.db import execute_readonly_query, get_column_samples, get_schema, validate_readonly_sql
+from app.db import (
+    execute_readonly_query,
+    get_column_samples,
+    get_schema,
+    get_table_rows,
+    validate_readonly_sql,
+)
 from app.rag import retrieve_relevant_schema
 
 app = FastAPI(title="Text-to-SQL Agent")
@@ -36,6 +42,13 @@ class SampleRequest(BaseModel):
     column: str
     schema_name: str = "public"
     limit: int = 5
+
+
+class TableRequest(BaseModel):
+    table: str
+    schema_name: str = "public"
+    page: int = 1
+    page_size: int = 50
 
 
 def _run_with_http_errors(fn, *, fallback_detail: str = "Failed to process query"):
@@ -109,6 +122,21 @@ def sample(request: SampleRequest):
         return {"table": request.table, "column": request.column, "samples": samples}
 
     return _run_with_http_errors(_exec, fallback_detail="Failed to sample column")
+
+
+@app.post("/table")
+def table_rows(request: TableRequest):
+    def _exec():
+        settings = get_settings()
+        return get_table_rows(
+            settings.database_url,
+            request.table,
+            schema=request.schema_name,
+            page=request.page,
+            page_size=request.page_size,
+        )
+
+    return _run_with_http_errors(_exec, fallback_detail="Failed to load table rows")
 
 
 @app.post("/query")
