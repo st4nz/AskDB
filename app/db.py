@@ -1,5 +1,8 @@
+import csv
 from datetime import date, datetime, time
 from decimal import Decimal
+import io
+import re
 import time as _time
 from uuid import UUID
 
@@ -555,4 +558,133 @@ def execute_write_query(
         "rowcount": rowcount,
         "columns": columns,
         "rows": [[_serialize_value(val) for val in row] for row in rows],
+    }
+
+
+def _sanitize_identifier(raw: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower()).strip("_")
+    if not cleaned or not re.match(r"^[a-z_]", cleaned):
+        cleaned = f"{fallback}_{cleaned}" if cleaned else fallback
+    return cleaned[:63]
+
+
+def _infer_column_type(values: list[str]) -> str:
+    non_empty = [v.strip() for v in values if v.strip() != ""]
+    if not non_empty:
+        return "TEXT"
+    if all(v.lower() in {"true", "false"} for v in non_empty):
+        return "BOOLEAN"
+    try:
+        for v in non_empty:
+            if "." in v:
+                raise ValueError
+            int(v)
+        return "BIGINT"
+    except ValueError:
+        pass
+    try:
+        for v in non_empty:
+            float(v)
+        return "DOUBLE PRECISION"
+    except ValueError:
+        return "TEXT"
+
+
+def _coerce_csv_value(raw: str, col_type: str):
+    stripped = raw.strip()
+    if stripped == "":
+        return None
+    if col_type == "BOOLEAN":
+        return stripped.lower() == "true"
+    if col_type == "BIGINT":
+        return int(stripped)
+    if col_type == "DOUBLE PRECISION":
+        return float(stripped)
+    return raw
+
+
+def import_csv_table(
+    database_url: str,
+    table_name: str,
+    csv_text: str,
+    *,
+    schema: str = "public",
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Create a Postgres table from CSV text with inferred types and insert rows."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", table_name):
+        raise ValueError("Invalid table name; use letters, numbers, and underscores")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", schema):
+        raise ValueError("Invalid schema name")
+    if not csv_text or not csv_text.strip():
+        raise ValueError("CSV content is empty")
+    if len(csv_text) > 2_000_000:
+        raise ValueError("CSV file exceeds 2MB limit")
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+
+    reader = csv.reader(io.StringIO(csv_text))
+    all_rows = list(reader)
+    if len(all_rows) < 2:
+        raise ValueError("CSV must include a header row and at least one data row")
+
+    raw_headers = all_rows[0]
+    data_rows = all_rows[1:]
+    if len(data_rows) > 5000:
+        raise ValueError("CSV exceeds 5000 row limit")
+
+    columns: list[str] = []
+    seen: dict[str, int] = {}
+    for idx, header in enumerate(raw_headers, start=1):
+        base = _sanitize_identifier(header, f"col_{idx}")
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        columns.append(base if count == 1 else f"{base}_{count}")
+
+    padded_rows = [
+        (row + [""] * len(columns))[: len(columns)] for row in data_rows if any(c.strip() for c in row)
+    ]
+    if not padded_rows:
+        raise ValueError("CSV contains no non-empty data rows")
+
+    col_types = [
+        _infer_column_type([r[col_idx] for r in padded_rows]) for col_idx in range(len(columns))
+    ]
+    typed_rows = [
+        tuple(_coerce_csv_value(r[col_idx], col_types[col_idx]) for col_idx in range(len(columns)))
+        for r in padded_rows
+    ]
+
+    col_defs = [
+        pg_sql.SQL("{col} {typ}").format(
+            col=pg_sql.Identifier(col), typ=pg_sql.SQL(col_type)
+        )
+        for col, col_type in zip(columns, col_types)
+    ]
+    if "_row_id" not in columns:
+        col_defs.insert(0, pg_sql.SQL("_row_id SERIAL PRIMARY KEY"))
+
+    sch_id = pg_sql.Identifier(schema)
+    tbl_id = pg_sql.Identifier(table_name)
+    create_sql = pg_sql.SQL("CREATE TABLE IF NOT EXISTS {sch}.{tbl} ({defs})").format(
+        sch=sch_id, tbl=tbl_id, defs=pg_sql.SQL(", ").join(col_defs)
+    )
+    insert_sql = pg_sql.SQL("INSERT INTO {sch}.{tbl} ({cols}) VALUES ({placeholders})").format(
+        sch=sch_id,
+        tbl=tbl_id,
+        cols=pg_sql.SQL(", ").join(pg_sql.Identifier(c) for c in columns),
+        placeholders=pg_sql.SQL(", ").join(pg_sql.Placeholder() for _ in columns),
+    )
+
+    with psycopg.connect(database_url) as conn:
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            cur.execute(create_sql)
+            cur.executemany(insert_sql, typed_rows)
+
+    clear_schema_cache()
+    return {
+        "table": f"{schema}.{table_name}",
+        "columns": columns,
+        "rows_imported": len(typed_rows),
     }

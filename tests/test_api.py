@@ -567,3 +567,28 @@ def test_query_write_proposal_mode_never_auto_executes(monkeypatch):
     assert body["requires_approval"] is True
     assert body["sql"] == "UPDATE users SET email = 'z@co.com' WHERE id = 1"
     assert body["rows"] == []
+
+
+def test_import_csv_endpoint_imports_and_returns_summary(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.import_csv_table",
+        lambda db, table_name, csv_text, schema="public": {
+            "table": f"{schema}.{table_name}",
+            "columns": ["name", "score"],
+            "rows_imported": 2,
+        },
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/import/csv",
+        json={"table_name": "scores", "csv_text": "name,score\nA,10\nB,20\n"},
+    )
+    assert r.status_code == 200
+    assert r.json() == {"table": "public.scores", "columns": ["name", "score"], "rows_imported": 2}

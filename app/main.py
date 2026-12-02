@@ -17,6 +17,7 @@ from app.db import (
     get_column_samples,
     get_schema,
     get_table_rows,
+    import_csv_table,
     insert_table_row,
     update_table_row,
     validate_readonly_sql,
@@ -70,6 +71,13 @@ class TableUpdateRequest(BaseModel):
 class TableDeleteRequest(BaseModel):
     table: str
     pk: dict
+    schema_name: str = "public"
+    database_url: str | None = None
+
+
+class CsvImportRequest(BaseModel):
+    table_name: str
+    csv_text: str
     schema_name: str = "public"
     database_url: str | None = None
 
@@ -262,6 +270,19 @@ def table_delete(request: TableDeleteRequest):
             schema=request.schema_name,
         ),
         fallback_detail="Failed to delete row",
+    )
+
+
+@app.post("/import/csv")
+def import_csv(request: CsvImportRequest):
+    return _run_with_http_errors(
+        lambda: import_csv_table(
+            _resolve_db_url(request.database_url),
+            request.table_name,
+            request.csv_text,
+            schema=request.schema_name,
+        ),
+        fallback_detail="Failed to import CSV",
     )
 
 

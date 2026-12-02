@@ -13,6 +13,7 @@ from app.db import (
     get_column_samples,
     get_schema,
     get_table_rows,
+    import_csv_table,
     insert_table_row,
     update_table_row,
     validate_readonly_sql,
@@ -511,3 +512,62 @@ def test_execute_write_query_runs_inside_timeout_transaction(monkeypatch):
         ("conn", "SET LOCAL statement_timeout = 5000"),
         ("cursor", "DELETE FROM users WHERE id = 2"),
     ]
+
+
+def test_import_csv_table_infers_types_and_inserts_rows(monkeypatch):
+    executed = []
+    batch_rows = []
+
+    class FakeCursor:
+        def execute(self, query, params=None):
+            executed.append((str(query), params))
+
+        def executemany(self, query, params_seq):
+            executed.append((str(query), "BATCH"))
+            batch_rows.extend(params_seq)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            executed.append((sql, None))
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+
+    csv_data = "User Name,Age,Active,Total\nAlice,30,true,12.5\nBob,25,false,99\n"
+    res = import_csv_table("postgresql://db", "customers_csv", csv_data)
+
+    assert res == {
+        "table": "public.customers_csv",
+        "columns": ["user_name", "age", "active", "total"],
+        "rows_imported": 2,
+    }
+    ddl = executed[1][0]
+    assert "_row_id" in ddl and "PRIMARY KEY" in ddl
+    assert '"age") BIGINT' in ddl or "BIGINT" in ddl
+    assert "DOUBLE PRECISION" in ddl
+    assert "BOOLEAN" in ddl
+    assert batch_rows == [
+        ("Alice", 30, True, 12.5),
+        ("Bob", 25, False, 99.0),
+    ]
+
+
+def test_import_csv_table_rejects_bad_table_name_or_empty_csv():
+    with pytest.raises(ValueError, match="Invalid table name"):
+        import_csv_table("postgresql://db", "bad; DROP TABLE users", "a,b\n1,2\n")
+    with pytest.raises(ValueError, match="empty"):
+        import_csv_table("postgresql://db", "valid_tbl", "")
