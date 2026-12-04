@@ -362,7 +362,7 @@ export function App() {
         setRightWidth(Math.min(520, Math.max(280, window.innerWidth - ev.clientX)));
       } else {
         const workbenchTop = 48;
-        const workbenchHeight = window.innerHeight - 48 - 28;
+        const workbenchHeight = window.innerHeight - 48;
         const pct = ((ev.clientY - workbenchTop) / Math.max(workbenchHeight, 200)) * 100;
         setEditorHeightPct(Math.min(72, Math.max(22, pct)));
       }
@@ -538,23 +538,6 @@ export function App() {
         )}
       </div>
 
-      <footer className="ide-statusbar">
-        <div className="statusbar-group">
-          <span>{activeDb ? `DB: ${activeDb.label}` : "DB: .env default"}</span>
-          <span>Tables: {tables.length}</span>
-          {result && <span>Rows: {result.rows.length}</span>}
-        </div>
-        {result?.telemetry ? (
-          <div className="statusbar-group">
-            <span>Tokens: {result.telemetry.total_tokens}</span>
-            <span>{result.telemetry.latency_ms} ms</span>
-          </div>
-        ) : result?.latency_ms !== undefined ? (
-          <div className="statusbar-group">
-            <span>{result.latency_ms} ms</span>
-          </div>
-        ) : null}
-      </footer>
     </div>
   );
 }

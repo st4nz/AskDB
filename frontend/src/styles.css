@@ -95,7 +95,7 @@ select {
 
 .ide-root {
   display: grid;
-  grid-template-rows: 48px 1fr 28px;
+  grid-template-rows: 48px 1fr;
   height: 100vh;
   overflow: hidden;
 }
@@ -1336,26 +1336,6 @@ tbody tr:hover td {
   font-family: var(--mono);
   font-size: var(--text-label);
   color: var(--text-muted);
-}
-
-.ide-statusbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 14px;
-  background: var(--bg-chrome);
-  border-top: 1px solid var(--border);
-  font-family: var(--mono);
-  font-size: var(--text-label);
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.statusbar-group {
-  display: flex;
-  align-items: center;
-  gap: 14px;
 }
 
 .skeleton-bar {
