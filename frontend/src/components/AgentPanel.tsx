@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpLeft, Check, Play, Send, Settings, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import {
+  ArrowUpLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Play,
+  Send,
+  Settings,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import type { ChatMessage, ModelProfile } from "../types";
 
 interface Props {
@@ -15,6 +27,52 @@ interface Props {
   onApplySql: (sql: string, runImmediately: boolean, isProposal?: boolean) => void;
   onApproveWrite: (sql: string) => void;
   onClearChat: () => void;
+}
+
+const FIGURE_RE = /\$?\d[\d,]*(?:\.\d+)?%?/g;
+
+function blockedBefore(text: string, index: number): boolean {
+  const char = text[index - 1];
+  if (!char) return false;
+  if (/[A-Za-z0-9_]/.test(char)) return true;
+  return char === "." && /\d/.test(text[index - 2] ?? "");
+}
+
+function blockedAfter(text: string, index: number): boolean {
+  const char = text[index];
+  if (!char) return false;
+  if (/[A-Za-z0-9_]/.test(char)) return true;
+  return char === "." && /\d/.test(text[index + 1] ?? "");
+}
+
+function AnswerText({ text }: { text: string }) {
+  const parts: Array<string | { figure: string }> = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  FIGURE_RE.lastIndex = 0;
+  while ((match = FIGURE_RE.exec(text)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (blockedBefore(text, start) || blockedAfter(text, end)) continue;
+    if (start > last) parts.push(text.slice(last, start));
+    parts.push({ figure: match[0] });
+    last = end;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+
+  return (
+    <div className="answer-text">
+      {parts.map((part, idx) =>
+        typeof part === "string" ? (
+          part
+        ) : (
+          <mark key={`fig-${idx}`} className="answer-figure">
+            {part.figure}
+          </mark>
+        ),
+      )}
+    </div>
+  );
 }
 
 const STARTER_PROMPTS = [
@@ -38,7 +96,12 @@ export function AgentPanel({
   onClearChat,
 }: Props) {
   const [draft, setDraft] = useState("");
+  const [openSql, setOpenSql] = useState<Record<string, boolean>>({});
   const threadRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleSql = (id: string) => {
+    setOpenSql((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   useEffect(() => {
     if (threadRef.current) {
@@ -117,40 +180,53 @@ export function AgentPanel({
                   <span>Write proposal (not executed)</span>
                 </div>
               )}
-              <div style={{ color: "var(--text)" }}>{msg.text}</div>
-              {msg.sql && <pre className="msg-sql">{msg.sql}</pre>}
+              <AnswerText text={msg.text} />
 
               {msg.sql && (
-                <div className="msg-actions">
+                <div className="msg-sql-bar">
                   <button
                     type="button"
-                    className="btn-outline"
-                    onClick={() => onApplySql(msg.sql!, false, msg.requiresApproval)}
+                    className="msg-sql-toggle"
+                    aria-expanded={!!openSql[msg.id]}
+                    onClick={() => toggleSql(msg.id)}
                   >
-                    <ArrowUpLeft size={12} />
-                    <span>Review in Editor</span>
+                    <Code2 size={12} />
+                    <span>{openSql[msg.id] ? "Hide SQL" : "View SQL"}</span>
+                    {openSql[msg.id] ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                   </button>
-                  {msg.requiresApproval ? (
-                    <button
-                      type="button"
-                      className="btn-run"
-                      onClick={() => onApproveWrite(msg.sql!)}
-                    >
-                      <Check size={12} />
-                      <span>Approve &amp; Execute</span>
-                    </button>
-                  ) : (
+                  <div className="msg-actions">
                     <button
                       type="button"
                       className="btn-outline"
-                      onClick={() => onApplySql(msg.sql!, true)}
+                      onClick={() => onApplySql(msg.sql!, false, msg.requiresApproval)}
                     >
-                      <Play size={12} />
-                      <span>Run</span>
+                      <ArrowUpLeft size={12} />
+                      <span>Review in Editor</span>
                     </button>
-                  )}
+                    {msg.requiresApproval ? (
+                      <button
+                        type="button"
+                        className="btn-run"
+                        onClick={() => onApproveWrite(msg.sql!)}
+                      >
+                        <Check size={12} />
+                        <span>Approve &amp; Execute</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        onClick={() => onApplySql(msg.sql!, true)}
+                      >
+                        <Play size={12} />
+                        <span>Run</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
+
+              {msg.sql && openSql[msg.id] && <pre className="msg-sql">{msg.sql}</pre>}
 
               {msg.telemetry && (
                 <div className="text-meta-mono" style={{ marginTop: 8 }}>
