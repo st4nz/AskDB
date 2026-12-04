@@ -3,7 +3,7 @@ import CodeMirror from "@uiw/react-codemirror";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
-import { Check, Copy, Download, Network, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Download, Network, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
 import { downloadCsv, getNumericColumnIndices, sortRows } from "../tableUtils";
 import type { DbProfile, ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
 import { ErDiagram } from "./ErDiagram";
@@ -320,12 +320,14 @@ export function SqlWorkspace({
                       <tr>
                         {result.columns.map((col, idx) => {
                           const isNum = numericColIndices.includes(idx);
-                          const arrow =
-                            sortState.col === idx ? (sortState.asc ? " ▲" : " ▼") : "";
+                          const isSorted = sortState.col === idx;
                           return (
                             <th
                               key={col + idx}
                               className={isNum ? "num" : undefined}
+                              aria-sort={
+                                isSorted ? (sortState.asc ? "ascending" : "descending") : "none"
+                              }
                               onClick={() =>
                                 setSortState((prev) => ({
                                   col: idx,
@@ -333,8 +335,15 @@ export function SqlWorkspace({
                                 }))
                               }
                             >
-                              {col}
-                              {arrow}
+                              <span className="th-label">
+                                {col}
+                                {isSorted &&
+                                  (sortState.asc ? (
+                                    <ArrowUp size={11} aria-hidden="true" />
+                                  ) : (
+                                    <ArrowDown size={11} aria-hidden="true" />
+                                  ))}
+                              </span>
                             </th>
                           );
                         })}

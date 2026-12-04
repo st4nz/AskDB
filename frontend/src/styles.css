@@ -664,6 +664,12 @@ tbody td.num {
   text-align: right;
 }
 
+.th-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 tbody td {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);

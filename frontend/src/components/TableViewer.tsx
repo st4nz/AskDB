@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Code2, Download, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Code2, Download, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { deleteTableRow, fetchTableRows, insertTableRow, updateTableRow } from "../api";
 import { downloadCsv, getNumericColumnIndices, sortRows } from "../tableUtils";
 import type { SchemaTable, TablePageResult } from "../types";
@@ -289,12 +289,15 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                 <tr>
                   {columns.map((col, idx) => {
                     const isNum = numericIndices.includes(idx);
-                    const arrow = sortState.col === idx ? (sortState.asc ? " ▲" : " ▼") : "";
+                    const isSorted = sortState.col === idx;
                     const meta = colMetaMap.get(col);
                     return (
                       <th
                         key={col + idx}
                         className={isNum ? "num" : undefined}
+                        aria-sort={
+                          isSorted ? (sortState.asc ? "ascending" : "descending") : "none"
+                        }
                         onClick={() =>
                           setSortState((prev) => ({
                             col: idx,
@@ -302,9 +305,14 @@ export function TableViewer({ table, databaseUrl, onOpenInSql }: Props) {
                           }))
                         }
                       >
-                        <div>
+                        <div className="th-label">
                           {col}
-                          {arrow}
+                          {isSorted &&
+                            (sortState.asc ? (
+                              <ArrowUp size={11} aria-hidden="true" />
+                            ) : (
+                              <ArrowDown size={11} aria-hidden="true" />
+                            ))}
                         </div>
                         {meta && <div className="th-meta">{meta}</div>}
                       </th>
