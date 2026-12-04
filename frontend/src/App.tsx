@@ -544,19 +544,16 @@ export function App() {
           <span>Tables: {tables.length}</span>
           {result && <span>Rows: {result.rows.length}</span>}
         </div>
-        <div className="statusbar-group">
-          <span>{activeProfile ? `Model: ${activeProfile.label}` : "Model: .env default"}</span>
-          {result?.telemetry && (
-            <>
-              <span>Tokens: {result.telemetry.total_tokens}</span>
-              <span>{result.telemetry.latency_ms} ms</span>
-            </>
-          )}
-          {!result?.telemetry && result?.latency_ms !== undefined && (
+        {result?.telemetry ? (
+          <div className="statusbar-group">
+            <span>Tokens: {result.telemetry.total_tokens}</span>
+            <span>{result.telemetry.latency_ms} ms</span>
+          </div>
+        ) : result?.latency_ms !== undefined ? (
+          <div className="statusbar-group">
             <span>{result.latency_ms} ms</span>
-          )}
-          <span>⌘/Ctrl+Enter Run SQL</span>
-        </div>
+          </div>
+        ) : null}
       </footer>
     </div>
   );
