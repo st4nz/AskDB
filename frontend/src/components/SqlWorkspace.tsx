@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
@@ -9,6 +9,10 @@ import type { DbProfile, ModelProfile, QueryResult, SchemaTable, WorkspaceTab } 
 import { ErDiagram } from "./ErDiagram";
 import { SettingsPanel } from "./SettingsPanel";
 import { TableViewer } from "./TableViewer";
+
+const ResultChart = lazy(() =>
+  import("./ResultChart").then((module) => ({ default: module.ResultChart })),
+);
 
 interface Props {
   tabs: WorkspaceTab[];
@@ -75,7 +79,6 @@ export function SqlWorkspace({
 }: Props) {
   const [viewMode, setViewMode] = useState<"table" | "chart">("table");
   const [sortState, setSortState] = useState<{ col: number; asc: boolean }>({ col: -1, asc: true });
-  const [metricIdx, setMetricIdx] = useState<number>(0);
   const [copied, setCopied] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
@@ -106,15 +109,6 @@ export function SqlWorkspace({
     () => (result ? sortRows(result.rows, sortState) : []),
     [result, sortState],
   );
-
-  const activeMetric = numericColIndices.includes(metricIdx)
-    ? metricIdx
-    : (numericColIndices[0] ?? -1);
-
-  const labelColIdx = useMemo(() => {
-    if (!result) return -1;
-    return result.columns.findIndex((_, idx) => !numericColIndices.includes(idx));
-  }, [result, numericColIndices]);
 
   const handleCopySql = async () => {
     if (!activeSql) return;
@@ -261,20 +255,6 @@ export function SqlWorkspace({
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                {viewMode === "chart" && numericColIndices.length > 0 && result && (
-                  <select
-                    aria-label="Chart metric"
-                    className="chart-select"
-                    value={activeMetric}
-                    onChange={(e) => setMetricIdx(Number(e.target.value))}
-                  >
-                    {numericColIndices.map((idx) => (
-                      <option key={idx} value={idx}>
-                        {result.columns[idx]}
-                      </option>
-                    ))}
-                  </select>
-                )}
                 <button
                   type="button"
                   className="btn-outline"
@@ -287,7 +267,7 @@ export function SqlWorkspace({
               </div>
             </div>
 
-            <div className="results-body">
+            <div className={`results-body ${viewMode === "chart" ? "results-body-chart" : ""}`}>
               {pendingWriteSql && (
                 <div className="write-approval-banner">
                   <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
@@ -382,35 +362,10 @@ export function SqlWorkspace({
                 </div>
               )}
 
-              {!loading && !error && result && viewMode === "chart" && activeMetric >= 0 && (
-                <div className="chart-list">
-                  {(() => {
-                    const slice = sortedRows.slice(0, 20);
-                    const maxVal = Math.max(
-                      ...slice.map((r) => Math.abs(Number(r[activeMetric]) || 0)),
-                      1,
-                    );
-                    return slice.map((row, idx) => {
-                      const val = Number(row[activeMetric]) || 0;
-                      const pct = Math.max((Math.abs(val) / maxVal) * 100, 2);
-                      const label =
-                        labelColIdx >= 0 ? String(row[labelColIdx] ?? "NULL") : `Row ${idx + 1}`;
-                      return (
-                        <div key={idx} className="chart-row">
-                          <span className="chart-label" title={label}>
-                            {label}
-                          </span>
-                          <div className="chart-track">
-                            <div className="chart-fill" style={{ width: `${pct}%` }} />
-                          </div>
-                          <span className="chart-val">
-                            {Number.isInteger(val) ? String(val) : val.toFixed(2)}
-                          </span>
-                        </div>
-                      );
-                    });
-                  })()}
-                </div>
+              {!loading && !error && result && viewMode === "chart" && result.columns.length > 0 && (
+                <Suspense fallback={<p className="chart-empty">Loading chart...</p>}>
+                  <ResultChart columns={result.columns} rows={result.rows} />
+                </Suspense>
               )}
             </div>
           </div>
