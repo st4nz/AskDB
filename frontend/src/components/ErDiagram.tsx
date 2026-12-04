@@ -70,7 +70,7 @@ function buildStandaloneSvg(
     .filter((d): d is string => d !== null)
     .map(
       (d) =>
-        `<path d="${d}" fill="none" stroke="#e5a93c" stroke-width="1.8" marker-end="url(#er-arrow)" opacity="0.9"/>`,
+        `<path d="${d}" fill="none" stroke="#ebb25f" stroke-width="1.8" marker-end="url(#er-arrow)" opacity="0.9"/>`,
     )
     .join("");
 
@@ -82,10 +82,10 @@ function buildStandaloneSvg(
         .map((c, idx) => {
           const y = pos.y + HEADER_H + idx * ROW_H + 18;
           const badge = c.isPk ? "PK " : c.fkTarget ? "FK " : "";
-          const badgeColor = c.isPk ? "#33c7e8" : "#e5a93c";
+          const badgeColor = c.isPk ? "#eb7355" : "#ebb25f";
           return `
-            <text x="${pos.x + 12}" y="${y}" fill="#eef2f7" font-family="ui-monospace, Menlo, monospace" font-size="12">${escapeXml(c.name)}</text>
-            <text x="${pos.x + CARD_WIDTH - 12}" y="${y}" text-anchor="end" fill="#8b96ab" font-family="ui-monospace, Menlo, monospace" font-size="11">
+            <text x="${pos.x + 12}" y="${y}" fill="#f3efea" font-family="ui-monospace, Menlo, monospace" font-size="12">${escapeXml(c.name)}</text>
+            <text x="${pos.x + CARD_WIDTH - 12}" y="${y}" text-anchor="end" fill="#9d958e" font-family="ui-monospace, Menlo, monospace" font-size="11">
               ${badge ? `<tspan fill="${badgeColor}" font-weight="600">${badge}</tspan>` : ""}${escapeXml(c.dataType)}
             </text>
           `;
@@ -94,11 +94,11 @@ function buildStandaloneSvg(
 
       return `
         <g>
-          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${cardH}" rx="9" fill="#181d27" stroke="#3c4659"/>
-          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${HEADER_H}" rx="9" fill="#202734"/>
-          <rect x="${pos.x}" y="${pos.y + HEADER_H - 9}" width="${CARD_WIDTH}" height="9" fill="#202734"/>
-          <line x1="${pos.x}" y1="${pos.y + HEADER_H}" x2="${pos.x + CARD_WIDTH}" y2="${pos.y + HEADER_H}" stroke="#2e3748"/>
-          <text x="${pos.x + 12}" y="${pos.y + 24}" fill="#33c7e8" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="600">${escapeXml(t.fullName)}</text>
+          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${cardH}" rx="9" fill="#1e1814" stroke="#4e4641"/>
+          <rect x="${pos.x}" y="${pos.y}" width="${CARD_WIDTH}" height="${HEADER_H}" rx="9" fill="#28211c"/>
+          <rect x="${pos.x}" y="${pos.y + HEADER_H - 9}" width="${CARD_WIDTH}" height="9" fill="#28211c"/>
+          <line x1="${pos.x}" y1="${pos.y + HEADER_H}" x2="${pos.x + CARD_WIDTH}" y2="${pos.y + HEADER_H}" stroke="#342e29"/>
+          <text x="${pos.x + 12}" y="${pos.y + 24}" fill="#eb7355" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="600">${escapeXml(t.fullName)}</text>
           ${rows}
         </g>
       `;
@@ -108,10 +108,10 @@ function buildStandaloneSvg(
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${maxX}" height="${maxY}" viewBox="0 0 ${maxX} ${maxY}">
     <defs>
       <marker id="er-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-        <path d="M 0 1 L 10 5 L 0 9 z" fill="#e5a93c"/>
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#ebb25f"/>
       </marker>
     </defs>
-    <rect width="100%" height="100%" fill="#0c0f14"/>
+    <rect width="100%" height="100%" fill="#0f0b09"/>
     ${paths}
     ${nodes}
   </svg>`;

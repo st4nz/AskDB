@@ -1,34 +1,34 @@
 :root {
-  /* OKLCH Precision Dark Studio Palette */
-  --bg: oklch(0.145 0.012 248);
-  --bg-chrome: oklch(0.175 0.014 248);
-  --surface: oklch(0.205 0.015 248);
-  --surface-elevated: oklch(0.245 0.017 248);
-  --border: oklch(0.295 0.016 248);
-  --border-strong: oklch(0.39 0.02 248);
+  /* Ember & Ink — warm editorial dark palette */
+  --bg: oklch(0.155 0.008 55);
+  --bg-chrome: oklch(0.185 0.01 55);
+  --surface: oklch(0.215 0.012 55);
+  --surface-elevated: oklch(0.255 0.014 55);
+  --border: oklch(0.305 0.012 55);
+  --border-strong: oklch(0.40 0.014 55);
 
-  --text: oklch(0.955 0.006 245);
-  --text-secondary: oklch(0.785 0.015 245);
-  --text-muted: oklch(0.665 0.018 245);
+  --text: oklch(0.955 0.008 75);
+  --text-secondary: oklch(0.79 0.012 70);
+  --text-muted: oklch(0.675 0.014 65);
 
-  --accent: oklch(0.765 0.145 208);
-  --accent-hover: oklch(0.82 0.145 208);
-  --accent-ink: oklch(0.165 0.03 212);
-  --accent-tint: oklch(0.765 0.145 208 / 0.14);
+  --accent: oklch(0.69 0.155 35);
+  --accent-hover: oklch(0.75 0.15 35);
+  --accent-ink: oklch(0.18 0.02 35);
+  --accent-tint: oklch(0.69 0.155 35 / 0.16);
 
-  --ok: oklch(0.765 0.155 158);
-  --fk: oklch(0.805 0.135 80);
-  --fk-tint: oklch(0.805 0.135 80 / 0.14);
-  --err: oklch(0.72 0.175 22);
-  --err-tint: oklch(0.72 0.175 22 / 0.14);
+  --ok: oklch(0.75 0.11 155);
+  --fk: oklch(0.80 0.12 75);
+  --fk-tint: oklch(0.80 0.12 75 / 0.14);
+  --err: oklch(0.68 0.19 15);
+  --err-tint: oklch(0.68 0.19 15 / 0.14);
 
-  /* Categorical chart series */
-  --chart-1: oklch(0.765 0.145 208);
-  --chart-2: oklch(0.775 0.135 158);
-  --chart-3: oklch(0.805 0.135 80);
-  --chart-4: oklch(0.725 0.16 22);
-  --chart-5: oklch(0.735 0.135 300);
-  --chart-6: oklch(0.75 0.105 245);
+  /* Categorical chart series — earthy, distinct from the ember accent */
+  --chart-1: oklch(0.69 0.155 35);
+  --chart-2: oklch(0.77 0.11 155);
+  --chart-3: oklch(0.81 0.13 82);
+  --chart-4: oklch(0.74 0.10 235);
+  --chart-5: oklch(0.73 0.13 320);
+  --chart-6: oklch(0.76 0.10 15);
 
   /* Typography Families & Deliberate Role Scale */
   --sans: "IBM Plex Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
