@@ -7,6 +7,7 @@ import {
   Network,
   Play,
   RefreshCw,
+  Settings,
   Table2,
   Trash2,
   Upload,
@@ -18,8 +19,10 @@ interface Props {
   schemaError: string | null;
   schemaLoading: boolean;
   history: HistoryEntry[];
+  settingsActive: boolean;
   onRefreshSchema: () => void;
   onOpenDiagram: () => void;
+  onOpenSettings: () => void;
   onImportCsv: (tableName: string, csvText: string) => Promise<void>;
   onOpenTableTab: (table: SchemaTable) => void;
   onSelectTableSql: (table: SchemaTable) => void;
@@ -34,6 +37,8 @@ export function DatabaseSidebar({
   schemaError,
   schemaLoading,
   history,
+  settingsActive,
+  onOpenSettings,
   onRefreshSchema,
   onOpenDiagram,
   onImportCsv,
@@ -319,6 +324,18 @@ export function DatabaseSidebar({
             ))
           )}
         </div>
+      </div>
+
+      <div className="pane-foot">
+        <button
+          type="button"
+          className="sidebar-action"
+          aria-pressed={settingsActive}
+          onClick={onOpenSettings}
+        >
+          <Settings size={13} />
+          <span>Settings</span>
+        </button>
       </div>
     </aside>
   );

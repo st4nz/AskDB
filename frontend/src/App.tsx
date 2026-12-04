@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Database, Network, PanelLeft, PanelRight, Settings } from "lucide-react";
+import { Database, PanelLeft, PanelRight } from "lucide-react";
 import { askAgent, executeWriteSql, fetchSchema, importCsvTable, runReadonlySql, sampleColumn } from "./api";
 import { AgentPanel } from "./components/AgentPanel";
 import { DatabaseSidebar } from "./components/DatabaseSidebar";
@@ -394,39 +394,23 @@ export function App() {
         <div className="ide-title-actions">
           <button
             type="button"
-            className="pane-toggle"
+            className="pane-toggle icon-only"
             aria-pressed={showLeft}
+            aria-label={showLeft ? "Hide Explorer" : "Show Explorer"}
+            title={showLeft ? "Hide Explorer" : "Show Explorer"}
             onClick={() => setShowLeft((v) => !v)}
           >
-            <PanelLeft size={14} />
-            <span>Explorer</span>
+            <PanelLeft size={15} />
           </button>
           <button
             type="button"
-            className="pane-toggle"
+            className="pane-toggle icon-only"
             aria-pressed={showRight}
+            aria-label={showRight ? "Hide AI Agent" : "Show AI Agent"}
+            title={showRight ? "Hide AI Agent" : "Show AI Agent"}
             onClick={() => setShowRight((v) => !v)}
           >
-            <PanelRight size={14} />
-            <span>AI Agent</span>
-          </button>
-          <button
-            type="button"
-            className="pane-toggle"
-            aria-pressed={tabs.some((t) => t.kind === "diagram" && t.id === activeTabId)}
-            onClick={openDiagramTab}
-          >
-            <Network size={14} />
-            <span>ER Diagram</span>
-          </button>
-          <button
-            type="button"
-            className="pane-toggle"
-            aria-pressed={tabs.some((t) => t.kind === "settings" && t.id === activeTabId)}
-            onClick={openSettingsTab}
-          >
-            <Settings size={14} />
-            <span>Settings</span>
+            <PanelRight size={15} />
           </button>
           <span className="status-pill" data-state={statusState}>
             <span className="status-dot" aria-hidden="true" />
@@ -444,6 +428,8 @@ export function App() {
                 schemaError={schemaError}
                 schemaLoading={schemaLoading}
                 history={history}
+                settingsActive={tabs.some((t) => t.kind === "settings" && t.id === activeTabId)}
+                onOpenSettings={openSettingsTab}
                 onRefreshSchema={loadSchema}
                 onOpenDiagram={openDiagramTab}
                 onImportCsv={handleImportCsv}
