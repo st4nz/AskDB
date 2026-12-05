@@ -1,12 +1,12 @@
 # AskDB
 
-AskDB is a VS Code-inspired Postgres SQL IDE and streaming AI analyst built with FastAPI, React, TypeScript, and CodeMirror. Ask questions in plain English, stream SQL and explanations token-by-token, inspect schemas and ER diagrams, and run queries inside strict read-only AST and transaction guards.
+AskDB is an AI-native Postgres SQL IDE and streaming data analyst built with FastAPI, React, TypeScript, and CodeMirror. Ask questions in plain English, stream SQL and explanations token-by-token, inspect schemas and ER diagrams, and run queries inside strict read-only AST and transaction guards.
 
 ![AskDB Interface](docs/askdb-ui.png)
 
 ## Features
 
-- **VS Code-Style 3-Pane IDE**
+- **3-Pane SQL Workbench**
   - **Activity Bar & Schema Explorer**: Collapsible left rail with `Explorer`, `Search`, `Timeline` (per-entry delete), `ER Diagram`, `Import CSV`, and `Settings` (`Interface` & `SQL Editor` font size sliders).
   - **SQL Workspace**: Multi-tab CodeMirror PostgreSQL editor with schema-aware table/column autocomplete, `Copy SQL`, `Explain` (`EXPLAIN` query plans), `Run SQL` (`⌘/Ctrl + Enter`), sortable result tables, CSV export, and interactive charts (`Bar`, `Line`, `Area`, `Pie` via Recharts).
   - **Table Viewer & CSV Import**: Paginated table browser with parameterized primary-key row insert/update/delete and CSV-to-Postgres table import with type inference.
