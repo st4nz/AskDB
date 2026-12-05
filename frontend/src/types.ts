@@ -34,6 +34,32 @@ export interface QueryResult {
   telemetry?: Telemetry;
 }
 
+export type AgentStageKey =
+  | "thinking"
+  | "crafting"
+  | "sampling"
+  | "evaluating"
+  | "refining"
+  | "distilling";
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ExplainPlanResult {
+  sql: string;
+  plan: string;
+}
+
+export interface AgentProgress {
+  stage: AgentStageKey;
+  detail?: string;
+  attempt?: number;
+  streamingSql: string;
+  streamingAnswer: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "error";
@@ -66,6 +92,11 @@ export interface DbProfile {
   id: string;
   label: string;
   databaseUrl: string;
+}
+
+export interface FontSettings {
+  uiSize: number;
+  codeSize: number;
 }
 
 export type WorkspaceTab =

@@ -1,13 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
-import { Database, PanelLeft, PanelRight } from "lucide-react";
-import { askAgent, executeWriteSql, fetchSchema, importCsvTable, runReadonlySql, sampleColumn } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Database, PanelRightOpen } from "lucide-react";
+import {
+  askAgentStream,
+  executeWriteSql,
+  explainReadonlySql,
+  fetchSchema,
+  importCsvTable,
+  runReadonlySql,
+  sampleColumn,
+} from "./api";
 import { AgentPanel } from "./components/AgentPanel";
 import { DatabaseSidebar } from "./components/DatabaseSidebar";
 import { SqlWorkspace } from "./components/SqlWorkspace";
 import { parseSchemaText } from "./schemaParser";
+import { parseSampleTarget, parseSlashCommand, resolveModelMatch, SLASH_COMMANDS } from "./slashCommands";
 import type {
+  AgentProgress,
   ChatMessage,
+  ChatTurn,
   DbProfile,
+  ExplainPlanResult,
+  FontSettings,
   HistoryEntry,
   ModelProfile,
   QueryResult,
@@ -20,6 +33,8 @@ const MODELS_KEY = "text2sql_models_v1";
 const ACTIVE_MODEL_KEY = "text2sql_active_model_v1";
 const DBS_KEY = "text2sql_dbs_v1";
 const ACTIVE_DB_KEY = "text2sql_active_db_v1";
+const FONT_KEY = "text2sql_font_settings_v1";
+const DEFAULT_FONT_SETTINGS: FontSettings = { uiSize: 16, codeSize: 14 };
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -40,13 +55,16 @@ export function App() {
   ]);
   const [activeTabId, setActiveTabId] = useState("tab-1");
   const [result, setResult] = useState<QueryResult | null>(null);
+  const [explainPlan, setExplainPlan] = useState<ExplainPlanResult | null>(null);
   const [sqlLoading, setSqlLoading] = useState(false);
   const [sqlError, setSqlError] = useState<string | null>(null);
   const [pendingWriteSql, setPendingWriteSql] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [agentLoading, setAgentLoading] = useState(false);
-  const [allowWriteProposal, setAllowWriteProposal] = useState(false);
+  const [agentProgress, setAgentProgress] = useState<AgentProgress | null>(null);
+  const agentAbortRef = useRef<AbortController | null>(null);
+  const [yoloMode, setYoloMode] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadJson(HISTORY_KEY, []));
 
   const [profiles, setProfiles] = useState<ModelProfile[]>(() => loadJson(MODELS_KEY, []));
@@ -57,10 +75,13 @@ export function App() {
   const [activeDbId, setActiveDbId] = useState<string>(
     () => localStorage.getItem(ACTIVE_DB_KEY) || "",
   );
+  const [fontSettings, setFontSettings] = useState<FontSettings>(() =>
+    loadJson(FONT_KEY, DEFAULT_FONT_SETTINGS),
+  );
 
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
-  const [leftWidth, setLeftWidth] = useState(260);
+  const [leftWidth, setLeftWidth] = useState(292);
   const [rightWidth, setRightWidth] = useState(350);
   const [editorHeightPct, setEditorHeightPct] = useState(44);
 
@@ -84,6 +105,18 @@ export function App() {
   useEffect(() => {
     loadSchema();
   }, [loadSchema]);
+
+  useEffect(() => {
+    const ui = Math.min(20, Math.max(12, Number(fontSettings.uiSize) || 16));
+    const code = Math.min(22, Math.max(11, Number(fontSettings.codeSize) || 14));
+    document.documentElement.style.fontSize = `${ui}px`;
+    document.documentElement.style.setProperty("--text-code", `${code}px`);
+    try {
+      localStorage.setItem(FONT_KEY, JSON.stringify({ uiSize: ui, codeSize: code }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [fontSettings]);
 
   const pushHistory = useCallback((entry: HistoryEntry) => {
     setHistory((prev) => {
@@ -152,6 +185,7 @@ export function App() {
     async (sqlText: string) => {
       setSqlLoading(true);
       setSqlError(null);
+      setExplainPlan(null);
       setPendingWriteSql(null);
       try {
         const res = await runReadonlySql(sqlText, 200, activeDbUrl);
@@ -177,10 +211,29 @@ export function App() {
     [activeDbUrl, pushHistory],
   );
 
+  const handleExplainSql = useCallback(
+    async (sqlText: string) => {
+      setSqlLoading(true);
+      setSqlError(null);
+      setResult(null);
+      setPendingWriteSql(null);
+      try {
+        const plan = await explainReadonlySql(sqlText, activeDbUrl);
+        setExplainPlan(plan);
+      } catch (err) {
+        setSqlError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSqlLoading(false);
+      }
+    },
+    [activeDbUrl],
+  );
+
   const handleApproveWrite = useCallback(
     async (sqlText: string) => {
       setSqlLoading(true);
       setSqlError(null);
+      setExplainPlan(null);
       try {
         const res = await executeWriteSql(sqlText, activeDbUrl);
         setPendingWriteSql(null);
@@ -303,28 +356,336 @@ export function App() {
     [activeDbUrl],
   );
 
+  const handleCancelAgent = useCallback(() => {
+    const controller = agentAbortRef.current;
+    agentAbortRef.current = null;
+    controller?.abort();
+    setAgentLoading(false);
+    setAgentProgress(null);
+  }, []);
+
+  const handleSlashCommand = useCallback(
+    async (rawInput: string): Promise<boolean> => {
+      const parsed = parseSlashCommand(rawInput);
+      if (parsed.kind === "none") return false;
+
+      if (parsed.kind === "unknown") {
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: rawInput },
+          {
+            id: `a-${Date.now() + 1}`,
+            role: "assistant",
+            text: `Unknown command ${parsed.command}. Type /help to see available commands.`,
+          },
+        ]);
+        return true;
+      }
+
+      const { command, arg } = parsed;
+      if (command === "/clear") {
+        handleCancelAgent();
+        setMessages([]);
+        return true;
+      }
+      if (command === "/settings") {
+        openSettingsTab();
+        return true;
+      }
+      if (command === "/model") {
+        if (!arg) {
+          const lines = [
+            `• default — Server Default (.env)${activeProfileId === "" ? " [active]" : ""}`,
+            ...profiles.map(
+              (p, i) =>
+                `• ${i + 1}. ${p.label} (${p.model})${activeProfileId === p.id ? " [active]" : ""}`,
+            ),
+            "",
+            "Switch with: /model <name|number> or /model default",
+          ].join("\n");
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `a-${Date.now() + 1}`, role: "assistant", text: lines },
+          ]);
+          return true;
+        }
+        const match = resolveModelMatch(arg, profiles);
+        if (match.kind === "default") {
+          handleSelectProfile("");
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `a-${Date.now() + 1}`, role: "assistant", text: "Switched model to Server Default (.env)." },
+          ]);
+          return true;
+        }
+        if (match.kind === "profile") {
+          handleSelectProfile(match.profile.id);
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            {
+              id: `a-${Date.now() + 1}`,
+              role: "assistant",
+              text: `Switched model to ${match.profile.label} (${match.profile.model}).`,
+            },
+          ]);
+          return true;
+        }
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: rawInput },
+          {
+            id: `e-${Date.now() + 1}`,
+            role: "error",
+            text: `No model matching "${arg}". Type /model to list options or /settings to add one.`,
+          },
+        ]);
+        return true;
+      }
+      if (command === "/yolo") {
+        const lower = arg.toLowerCase();
+        if (lower && lower !== "on" && lower !== "off") {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `e-${Date.now() + 1}`, role: "error", text: "Usage: /yolo [on|off]" },
+          ]);
+          return true;
+        }
+        const next = lower === "on" ? true : lower === "off" ? false : !yoloMode;
+        setYoloMode(next);
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: rawInput },
+          {
+            id: `a-${Date.now() + 1}`,
+            role: "assistant",
+            text: next
+              ? "YOLO mode activated — validated INSERT/UPDATE/DELETE queries will execute automatically without clicking Approve."
+              : "YOLO mode deactivated — write SQL requires clicking Approve & Execute.",
+          },
+        ]);
+        return true;
+      }
+      if (command === "/help") {
+        const lines = SLASH_COMMANDS.map((c) => `${c.usage} — ${c.description}`).join("\n");
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: rawInput },
+          { id: `a-${Date.now() + 1}`, role: "assistant", text: lines },
+        ]);
+        return true;
+      }
+      if (command === "/schema") {
+        const needle = arg.toLowerCase();
+        const matches = needle
+          ? tables.filter(
+              (t) =>
+                t.fullName.toLowerCase() === needle ||
+                t.name.toLowerCase() === needle ||
+                t.fullName.toLowerCase().includes(needle),
+            )
+          : tables;
+        const summary =
+          matches.length === 0
+            ? `No tables matching "${arg}".`
+            : needle
+              ? matches
+                  .map(
+                    (t) =>
+                      `${t.fullName}: ${t.columns
+                        .map((c) => `${c.name} (${c.isPk ? "PK, " : ""}${c.dataType})`)
+                        .join(", ")}`,
+                  )
+                  .join("\n")
+              : `${tables.length} table(s): ${tables.map((t) => `${t.fullName} (${t.columns.length})`).join(", ")}`;
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: rawInput },
+          { id: `a-${Date.now() + 1}`, role: "assistant", text: summary },
+        ]);
+        return true;
+      }
+      if (command === "/sql") {
+        if (!arg) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `e-${Date.now() + 1}`, role: "error", text: "Usage: /sql <SELECT ...>" },
+          ]);
+          return true;
+        }
+        updateActiveSql(arg);
+        await handleRunSql(arg);
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: rawInput },
+          { id: `a-${Date.now() + 1}`, role: "assistant", text: "Executed SQL in editor.", sql: arg },
+        ]);
+        return true;
+      }
+      if (command === "/explain") {
+        const activeTab = tabs.find((t) => t.id === activeTabId);
+        const targetSql = arg || (activeTab?.kind === "sql" ? activeTab.sql.trim() : "");
+        if (!targetSql) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `e-${Date.now() + 1}`, role: "error", text: "Provide SQL or open a non-empty SQL tab." },
+          ]);
+          return true;
+        }
+        try {
+          const plan = await explainReadonlySql(targetSql, activeDbUrl);
+          setResult(null);
+          setExplainPlan(plan);
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `a-${Date.now() + 1}`, role: "assistant", text: plan.plan, sql: plan.sql },
+          ]);
+        } catch (err) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            {
+              id: `e-${Date.now() + 1}`,
+              role: "error",
+              text: err instanceof Error ? err.message : String(err),
+            },
+          ]);
+        }
+        return true;
+      }
+      if (command === "/sample") {
+        const target = parseSampleTarget(arg);
+        if (!target) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `e-${Date.now() + 1}`, role: "error", text: "Usage: /sample table.column" },
+          ]);
+          return true;
+        }
+        try {
+          const res = await sampleColumn(target.table, target.column, target.schema, 5, activeDbUrl);
+          const text = res.samples.length
+            ? `${res.table}.${res.column}: ${res.samples.map((v) => JSON.stringify(v)).join(", ")}`
+            : `${res.table}.${res.column}: (no non-null values)`;
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            { id: `a-${Date.now() + 1}`, role: "assistant", text },
+          ]);
+        } catch (err) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: "user", text: rawInput },
+            {
+              id: `e-${Date.now() + 1}`,
+              role: "error",
+              text: err instanceof Error ? err.message : String(err),
+            },
+          ]);
+        }
+        return true;
+      }
+      return false;
+    },
+    [
+      activeDbUrl,
+      activeProfileId,
+      activeTabId,
+      handleCancelAgent,
+      handleRunSql,
+      handleSelectProfile,
+      openSettingsTab,
+      profiles,
+      tables,
+      tabs,
+      updateActiveSql,
+      yoloMode,
+    ],
+  );
+
   const handleAskAgent = useCallback(
     async (question: string) => {
+      if (await handleSlashCommand(question)) {
+        return;
+      }
+      agentAbortRef.current?.abort();
+      const controller = new AbortController();
+      agentAbortRef.current = controller;
+
+      const historyTurns: ChatTurn[] = messages
+        .filter((m): m is ChatMessage & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant")
+        .slice(-6)
+        .map((m) => ({
+          role: m.role,
+          content: m.role === "user" ? m.text : [m.text, m.sql ? `SQL: ${m.sql}` : ""].filter(Boolean).join("\n"),
+        }));
+
       const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: "user", text: question };
       setMessages((prev) => [...prev, userMsg]);
       setAgentLoading(true);
+      setAgentProgress({
+        stage: "thinking",
+        detail: "Mapping database schema",
+        streamingSql: "",
+        streamingAnswer: "",
+      });
       setSqlError(null);
       try {
-        const res = await askAgent(question, activeProfile, activeDbUrl, allowWriteProposal);
-        updateActiveSql(res.sql);
-        if (res.requires_approval) {
-          setPendingWriteSql(res.sql);
-        } else {
-          setPendingWriteSql(null);
-          setResult(res);
-          pushHistory({
-            id: `h-${Date.now()}`,
-            label: question,
-            sql: res.sql,
-            rowCount: res.rows.length,
-            latencyMs: res.telemetry?.latency_ms,
-          });
-        }
+        const res = await askAgentStream(
+          question,
+          activeProfile,
+          activeDbUrl,
+          true,
+          {
+            history: historyTurns,
+            signal: controller.signal,
+            autoExecuteWrites: yoloMode,
+            onStage: (stage, detail, attempt) => {
+              setAgentProgress((prev) => ({
+                stage,
+                detail,
+                attempt,
+                streamingSql: stage === "crafting" || stage === "refining" ? "" : (prev?.streamingSql ?? ""),
+                streamingAnswer: prev?.streamingAnswer ?? "",
+              }));
+            },
+            onSqlDelta: (delta) => {
+              setAgentProgress((prev) =>
+                prev ? { ...prev, streamingSql: prev.streamingSql + delta } : prev,
+              );
+            },
+            onResult: (partial) => {
+              if (!partial.sql) return;
+              setExplainPlan(null);
+              updateActiveSql(partial.sql);
+              if (partial.requires_approval) {
+                setPendingWriteSql(partial.sql);
+              } else {
+                setPendingWriteSql(null);
+                setResult(partial);
+                pushHistory({
+                  id: `h-${Date.now()}`,
+                  label: question,
+                  sql: partial.sql,
+                  rowCount: partial.rowcount ?? partial.rows.length,
+                  latencyMs: partial.telemetry?.latency_ms,
+                });
+              }
+            },
+            onAnswerDelta: (delta) => {
+              setAgentProgress((prev) =>
+                prev ? { ...prev, streamingAnswer: prev.streamingAnswer + delta } : prev,
+              );
+            },
+          },
+        );
         setMessages((prev) => [
           ...prev,
           {
@@ -335,10 +696,13 @@ export function App() {
             requiresApproval: res.requires_approval,
             followups: res.followups,
             telemetry: res.telemetry,
-            rowCount: res.rows.length,
+            rowCount: res.rowcount ?? res.rows.length,
           },
         ]);
       } catch (err) {
+        if ((err instanceof DOMException && err.name === "AbortError") || controller.signal.aborted) {
+          return;
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -348,16 +712,20 @@ export function App() {
           },
         ]);
       } finally {
-        setAgentLoading(false);
+        if (agentAbortRef.current === controller) {
+          agentAbortRef.current = null;
+          setAgentLoading(false);
+          setAgentProgress(null);
+        }
       }
     },
-    [activeDbUrl, activeProfile, allowWriteProposal, pushHistory, updateActiveSql],
+    [activeDbUrl, activeProfile, handleSlashCommand, messages, pushHistory, updateActiveSql, yoloMode],
   );
 
   const startDrag = (mode: "left" | "right" | "horiz") => {
     const onMove = (ev: MouseEvent) => {
       if (mode === "left") {
-        setLeftWidth(Math.min(400, Math.max(210, ev.clientX)));
+        setLeftWidth(Math.min(440, Math.max(240, ev.clientX)));
       } else if (mode === "right") {
         setRightWidth(Math.min(520, Math.max(280, window.innerWidth - ev.clientX)));
       } else {
@@ -375,92 +743,89 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
-  const statusState = agentLoading || sqlLoading ? "busy" : schemaError || sqlError ? "err" : "ok";
-  const statusLabel = agentLoading
-    ? "Agent working..."
-    : sqlLoading
-      ? "Executing SQL..."
-      : schemaError
-        ? "DB Error"
-        : "Postgres Ready";
+  const addSqlTab = useCallback(() => {
+    setTabs((prev) => {
+      const idx = prev.filter((t) => t.kind === "sql").length + 1;
+      const id = `tab-${Date.now()}`;
+      setActiveTabId(id);
+      return [...prev, { id, kind: "sql", title: `query-${idx}.sql`, sql: "" }];
+    });
+  }, []);
 
   return (
     <div className="ide-root">
       <header className="ide-titlebar">
         <div className="ide-brand">
           <Database size={18} />
-          <h1>Text-to-SQL Agent</h1>
+          <h1>AskDB</h1>
         </div>
-        <div className="ide-title-actions">
-          <button
-            type="button"
-            className="pane-toggle icon-only"
-            aria-pressed={showLeft}
-            aria-label={showLeft ? "Hide Explorer" : "Show Explorer"}
-            title={showLeft ? "Hide Explorer" : "Show Explorer"}
-            onClick={() => setShowLeft((v) => !v)}
-          >
-            <PanelLeft size={15} />
-          </button>
-          <button
-            type="button"
-            className="pane-toggle icon-only"
-            aria-pressed={showRight}
-            aria-label={showRight ? "Hide AI Agent" : "Show AI Agent"}
-            title={showRight ? "Hide AI Agent" : "Show AI Agent"}
-            onClick={() => setShowRight((v) => !v)}
-          >
-            <PanelRight size={15} />
-          </button>
-          <span className="status-pill" data-state={statusState}>
-            <span className="status-dot" aria-hidden="true" />
-            <span>{statusLabel}</span>
-          </span>
-        </div>
+        {!showRight && (
+          <div className="ide-title-actions">
+            <button
+              type="button"
+              className="pane-toggle icon-only"
+              aria-label="Show AI Agent"
+              data-tooltip="Show AI Agent"
+              data-tooltip-pos="bottom-end"
+              onClick={() => setShowRight(true)}
+            >
+              <PanelRightOpen size={15} />
+            </button>
+          </div>
+        )}
       </header>
 
       <div className="ide-workbench">
+        <div style={{ width: showLeft ? leftWidth : 46, display: "flex", flexShrink: 0 }}>
+          <DatabaseSidebar
+            tables={tables}
+            schemaError={schemaError}
+            schemaLoading={schemaLoading}
+            history={history}
+            sidebarOpen={showLeft}
+            settingsActive={tabs.some((t) => t.kind === "settings" && t.id === activeTabId)}
+            diagramActive={tabs.some((t) => t.kind === "diagram" && t.id === activeTabId)}
+            onToggleSidebar={setShowLeft}
+            onOpenSettings={openSettingsTab}
+            onRefreshSchema={loadSchema}
+            onNewSqlTab={addSqlTab}
+            onOpenDiagram={openDiagramTab}
+            onImportCsv={handleImportCsv}
+            onOpenTableTab={openTableTab}
+            onSelectTableSql={(table) => {
+              const previewSql = `SELECT * FROM ${table.fullName} LIMIT 50`;
+              updateActiveSql(previewSql);
+              handleRunSql(previewSql);
+            }}
+            onInsertIdentifier={(ident) => {
+              const active = tabs.find((t) => t.id === activeTabId);
+              const current = active?.kind === "sql" ? active.sql : "";
+              const sep = current && !current.endsWith(" ") && !current.endsWith("\n") ? " " : "";
+              updateActiveSql(current + sep + ident);
+            }}
+            onSampleColumn={async (table, col) => {
+              const res = await sampleColumn(table.fullName, col, table.schema, 5, activeDbUrl);
+              return res.samples;
+            }}
+            onSelectHistory={(entry) => {
+              updateActiveSql(entry.sql);
+              handleRunSql(entry.sql);
+            }}
+            onDeleteHistoryEntry={(id) => {
+              setHistory((prev) => {
+                const next = prev.filter((item) => item.id !== id);
+                try {
+                  localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+                } catch {
+                  // Ignore storage quota errors
+                }
+                return next;
+              });
+            }}
+          />
+        </div>
         {showLeft && (
-          <>
-            <div style={{ width: leftWidth, display: "flex" }}>
-              <DatabaseSidebar
-                tables={tables}
-                schemaError={schemaError}
-                schemaLoading={schemaLoading}
-                history={history}
-                settingsActive={tabs.some((t) => t.kind === "settings" && t.id === activeTabId)}
-                onOpenSettings={openSettingsTab}
-                onRefreshSchema={loadSchema}
-                onOpenDiagram={openDiagramTab}
-                onImportCsv={handleImportCsv}
-                onOpenTableTab={openTableTab}
-                onSelectTableSql={(table) => {
-                  const previewSql = `SELECT * FROM ${table.fullName} LIMIT 50`;
-                  updateActiveSql(previewSql);
-                  handleRunSql(previewSql);
-                }}
-                onInsertIdentifier={(ident) => {
-                  const active = tabs.find((t) => t.id === activeTabId);
-                  const current = active?.kind === "sql" ? active.sql : "";
-                  const sep = current && !current.endsWith(" ") && !current.endsWith("\n") ? " " : "";
-                  updateActiveSql(current + sep + ident);
-                }}
-                onSampleColumn={async (table, col) => {
-                  const res = await sampleColumn(table.fullName, col, table.schema, 5, activeDbUrl);
-                  return res.samples;
-                }}
-                onSelectHistory={(entry) => {
-                  updateActiveSql(entry.sql);
-                  handleRunSql(entry.sql);
-                }}
-                onClearHistory={() => {
-                  localStorage.removeItem(HISTORY_KEY);
-                  setHistory([]);
-                }}
-              />
-            </div>
-            <div className="resizer-v" onMouseDown={() => startDrag("left")} role="separator" />
-          </>
+          <div className="resizer-v" onMouseDown={() => startDrag("left")} role="separator" />
         )}
 
         <SqlWorkspace
@@ -468,6 +833,7 @@ export function App() {
           activeTabId={activeTabId}
           tables={tables}
           result={result}
+          explainPlan={explainPlan}
           loading={sqlLoading}
           error={sqlError}
           pendingWriteSql={pendingWriteSql}
@@ -477,14 +843,11 @@ export function App() {
           dbProfiles={dbProfiles}
           activeDbId={activeDbId}
           activeDbUrl={activeDbUrl}
+          fontSettings={fontSettings}
+          onChangeFontSettings={setFontSettings}
           onResizeStart={() => startDrag("horiz")}
           onSelectTab={setActiveTabId}
-          onAddTab={() => {
-            const idx = tabs.filter((t) => t.kind === "sql").length + 1;
-            const id = `tab-${Date.now()}`;
-            setTabs((prev) => [...prev, { id, kind: "sql", title: `query-${idx}.sql`, sql: "" }]);
-            setActiveTabId(id);
-          }}
+          onAddTab={addSqlTab}
           onCloseTab={(id) => {
             setTabs((prev) => {
               const filtered = prev.filter((t) => t.id !== id);
@@ -496,6 +859,7 @@ export function App() {
           }}
           onChangeSql={updateActiveSql}
           onRunSql={handleRunSql}
+          onExplainSql={handleExplainSql}
           onApproveWrite={handleApproveWrite}
           onCancelWrite={() => setPendingWriteSql(null)}
           onOpenTableTab={openTableTab}
@@ -515,13 +879,12 @@ export function App() {
               <AgentPanel
                 messages={messages}
                 loading={agentLoading}
+                progress={agentProgress}
                 profiles={profiles}
                 activeProfileId={activeProfileId}
-                allowWriteProposal={allowWriteProposal}
-                onToggleWriteProposal={setAllowWriteProposal}
-                onSelectProfile={handleSelectProfile}
-                onOpenSettings={openSettingsTab}
+                yoloMode={yoloMode}
                 onSendQuestion={handleAskAgent}
+                onCancelAgent={handleCancelAgent}
                 onApplySql={(sqlText, runNow, isProposal) => {
                   updateActiveSql(sqlText);
                   if (isProposal) {
@@ -531,7 +894,11 @@ export function App() {
                   }
                 }}
                 onApproveWrite={handleApproveWrite}
-                onClearChat={() => setMessages([])}
+                onHideAgent={() => setShowRight(false)}
+                onClearChat={() => {
+                  handleCancelAgent();
+                  setMessages([]);
+                }}
               />
             </div>
           </>

@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { Check, Database, Eye, EyeOff, KeyRound, Plus, Trash2, Zap } from "lucide-react";
+import { Check, Database, Eye, EyeOff, KeyRound, Plus, RotateCcw, Trash2, Type, Zap } from "lucide-react";
 import { testDbConnection, testLlmConnection } from "../api";
-import type { DbProfile, ModelProfile } from "../types";
+import type { DbProfile, FontSettings, ModelProfile } from "../types";
 
 interface Props {
   profiles: ModelProfile[];
   activeProfileId: string;
   dbProfiles: DbProfile[];
   activeDbId: string;
+  fontSettings: FontSettings;
+  onChangeFontSettings: (next: FontSettings) => void;
   onSaveProfile: (profile: ModelProfile) => void;
   onDeleteProfile: (id: string) => void;
   onSelectProfile: (id: string) => void;
@@ -15,6 +17,13 @@ interface Props {
   onDeleteDbProfile: (id: string) => void;
   onSelectDbProfile: (id: string) => void;
 }
+
+const FONT_PRESETS: Array<{ label: string; settings: FontSettings }> = [
+  { label: "Compact", settings: { uiSize: 14, codeSize: 12 } },
+  { label: "Default", settings: { uiSize: 16, codeSize: 14 } },
+  { label: "Large", settings: { uiSize: 18, codeSize: 16 } },
+  { label: "XL", settings: { uiSize: 20, codeSize: 18 } },
+];
 
 const PROVIDER_PRESETS = [
   { name: "OpenAI", baseUrl: "https://api.openai.com/v1", sampleModel: "gpt-4o-mini" },
@@ -38,6 +47,8 @@ export function SettingsPanel({
   activeProfileId,
   dbProfiles,
   activeDbId,
+  fontSettings,
+  onChangeFontSettings,
   onSaveProfile,
   onDeleteProfile,
   onSelectProfile,
@@ -153,11 +164,94 @@ export function SettingsPanel({
     <div className="settings-page">
       <div className="settings-inner">
         <div className="settings-header">
-          <h2 className="settings-title">Models &amp; Database Settings</h2>
+          <h2 className="settings-title">Models, Database &amp; Appearance</h2>
           <p className="settings-subtitle">
-            Configure OpenAI-compatible model endpoints and Postgres database connections. Stored in browser localStorage and applied per request.
+            Configure OpenAI-compatible model endpoints, Postgres connections, and IDE font sizes. Stored in browser localStorage.
           </p>
         </div>
+
+        <section className="settings-card">
+          <div className="settings-card-head">
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Type size={14} style={{ color: "var(--accent)" }} />
+              <span>Font Size</span>
+            </span>
+            <div className="chip-row">
+              {FONT_PRESETS.map((preset) => {
+                const isActive =
+                  fontSettings.uiSize === preset.settings.uiSize &&
+                  fontSettings.codeSize === preset.settings.codeSize;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`chip ${isActive ? "chip-active" : ""}`}
+                    onClick={() => onChangeFontSettings(preset.settings)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => onChangeFontSettings({ uiSize: 16, codeSize: 14 })}
+                title="Reset font sizes to default"
+              >
+                <RotateCcw size={12} />
+                <span>Reset</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-grid">
+            <label className="field">
+              <span className="font-slider-head">
+                <span>Interface Font Size</span>
+                <strong>{fontSettings.uiSize}px</strong>
+              </span>
+              <input
+                className="font-range"
+                type="range"
+                min={12}
+                max={20}
+                step={1}
+                value={fontSettings.uiSize}
+                onChange={(e) =>
+                  onChangeFontSettings({
+                    ...fontSettings,
+                    uiSize: Number(e.target.value),
+                  })
+                }
+              />
+            </label>
+
+            <label className="field">
+              <span className="font-slider-head">
+                <span>SQL Editor &amp; Code Font Size</span>
+                <strong>{fontSettings.codeSize}px</strong>
+              </span>
+              <input
+                className="font-range"
+                type="range"
+                min={11}
+                max={22}
+                step={1}
+                value={fontSettings.codeSize}
+                onChange={(e) =>
+                  onChangeFontSettings({
+                    ...fontSettings,
+                    codeSize: Number(e.target.value),
+                  })
+                }
+              />
+            </label>
+          </div>
+
+          <pre className="msg-sql" style={{ marginTop: 12 }}>
+            SELECT id, email FROM public.users ORDER BY id DESC LIMIT 10;
+          </pre>
+        </section>
 
         <form className="settings-card" onSubmit={handleSave}>
           <div className="settings-card-head">

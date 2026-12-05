@@ -1,32 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpLeft,
   Check,
   ChevronDown,
   ChevronUp,
   Code2,
+  PanelRightClose,
   Play,
   Send,
-  Settings,
   ShieldAlert,
   Sparkles,
+  Square,
   Trash2,
 } from "lucide-react";
-import type { ChatMessage, ModelProfile } from "../types";
+import { filterSlashCommands, type SlashCommandSpec } from "../slashCommands";
+import type { AgentProgress, AgentStageKey, ChatMessage, ModelProfile } from "../types";
 
 interface Props {
   messages: ChatMessage[];
   loading: boolean;
+  progress: AgentProgress | null;
   profiles: ModelProfile[];
   activeProfileId: string;
-  allowWriteProposal: boolean;
-  onToggleWriteProposal: (allow: boolean) => void;
-  onSelectProfile: (id: string) => void;
-  onOpenSettings: () => void;
+  yoloMode: boolean;
   onSendQuestion: (question: string) => void;
+  onCancelAgent: () => void;
   onApplySql: (sql: string, runImmediately: boolean, isProposal?: boolean) => void;
   onApproveWrite: (sql: string) => void;
   onClearChat: () => void;
+  onHideAgent: () => void;
 }
 
 const FIGURE_RE = /\$?\d[\d,]*(?:\.\d+)?%?/g;
@@ -75,6 +77,111 @@ function AnswerText({ text }: { text: string }) {
   );
 }
 
+const COMMAND_HINTS: Array<{ cmd: string; label: string }> = [
+  { cmd: "/model", label: "switch model" },
+  { cmd: "/yolo", label: "toggle auto-writes" },
+  { cmd: "/schema", label: "inspect tables" },
+  { cmd: "/explain", label: "query plan" },
+  { cmd: "/help", label: "all commands" },
+];
+
+interface PhaseSpec {
+  id: "thinking" | "crafting" | "evaluating" | "distilling";
+  label: string;
+  phrases: string[];
+}
+
+const PROCESS_PHASES: PhaseSpec[] = [
+  {
+    id: "thinking",
+    label: "Thinking",
+    phrases: ["Parsing your question", "Mapping schema links", "Weaving table context"],
+  },
+  {
+    id: "crafting",
+    label: "Crafting",
+    phrases: ["Synthesizing Postgres SQL", "Shaping joins & filters", "Streaming query tokens"],
+  },
+  {
+    id: "evaluating",
+    label: "Evaluating",
+    phrases: ["Checking AST safety", "Running query on Postgres", "Inspecting result rows"],
+  },
+  {
+    id: "distilling",
+    label: "Distilling",
+    phrases: ["Distilling key insights", "Crunching takeaways", "Composing summary"],
+  },
+];
+
+function resolvePhaseIndex(stage: AgentStageKey): number {
+  if (stage === "thinking") return 0;
+  if (stage === "crafting" || stage === "sampling" || stage === "refining") return 1;
+  if (stage === "evaluating") return 2;
+  return 3;
+}
+
+function getPhaseTabLabel(phase: PhaseSpec, stage: AgentStageKey): string {
+  if (phase.id === "crafting") {
+    if (stage === "sampling") return "Sampling";
+    if (stage === "refining") return "Refining";
+  }
+  return phase.label;
+}
+
+function AgentProcessingCard({ progress }: { progress: AgentProgress | null }) {
+  const stage: AgentStageKey = progress?.stage ?? "thinking";
+  const activeIdx = resolvePhaseIndex(stage);
+  const [phraseTick, setPhraseTick] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - started);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setPhraseTick(0);
+    const timer = window.setInterval(() => {
+      setPhraseTick((n) => n + 1);
+    }, 1700);
+    return () => window.clearInterval(timer);
+  }, [stage]);
+
+  const activePhase = PROCESS_PHASES[activeIdx];
+  const label = getPhaseTabLabel(activePhase, stage);
+  const rotatingPhrase = activePhase.phrases[phraseTick % activePhase.phrases.length];
+  const statusText = progress?.detail || rotatingPhrase;
+  const elapsedLabel = `${(elapsedMs / 1000).toFixed(1)}s`;
+
+  return (
+    <div className="msg-assistant agent-progress-card" aria-live="polite">
+      <div className="phase-status-row">
+        <span className="phase-spinner" aria-hidden="true" />
+        <span className="phase-subtitle">
+          <strong>{label}</strong> · {statusText}...
+        </span>
+        <span className="phase-elapsed">{elapsedLabel}</span>
+      </div>
+
+      {progress?.streamingAnswer ? (
+        <div className="streaming-answer-wrap">
+          <AnswerText text={progress.streamingAnswer} />
+          <span className="stream-cursor" aria-hidden="true" />
+        </div>
+      ) : progress?.streamingSql ? (
+        <pre className="msg-sql streaming-sql">
+          {progress.streamingSql}
+          <span className="stream-cursor" aria-hidden="true" />
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
 const STARTER_PROMPTS = [
   "total amount spent per user email, ordered highest first",
   "how many orders did each user place?",
@@ -84,20 +191,63 @@ const STARTER_PROMPTS = [
 export function AgentPanel({
   messages,
   loading,
+  progress,
   profiles,
   activeProfileId,
-  allowWriteProposal,
-  onToggleWriteProposal,
-  onSelectProfile,
-  onOpenSettings,
+  yoloMode,
   onSendQuestion,
+  onCancelAgent,
   onApplySql,
   onApproveWrite,
   onClearChat,
+  onHideAgent,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [openSql, setOpenSql] = useState<Record<string, boolean>>({});
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeProfile = profiles.find((p) => p.id === activeProfileId);
+  const activeModelLabel = activeProfile ? activeProfile.label : "Default (.env)";
+
+  const slashMatches = useMemo(() => {
+    const trimmed = draft.trimStart();
+    if (/^\/model\s+/i.test(trimmed)) {
+      const needle = trimmed.replace(/^\/model\s+/i, "").toLowerCase();
+      const opts: SlashCommandSpec[] = [
+        { name: "/model default", usage: "/model default", description: "Server Default (.env)", takesArgs: false },
+        ...profiles.map((p) => ({
+          name: `/model ${p.label}`,
+          usage: `/model ${p.label}`,
+          description: p.model,
+          takesArgs: false,
+        })),
+      ];
+      return opts.filter(
+        (o) => !needle || o.usage.toLowerCase().includes(needle) || o.description.toLowerCase().includes(needle),
+      );
+    }
+    return filterSlashCommands(draft);
+  }, [draft, profiles]);
+  const showSlashMenu = !loading && !slashDismissed && slashMatches.length > 0;
+
+  useEffect(() => {
+    setSlashIndex(0);
+    setSlashDismissed(false);
+  }, [draft]);
+
+  const applySlashChoice = (spec: SlashCommandSpec, runIfNoArgs: boolean) => {
+    if (runIfNoArgs && !spec.takesArgs) {
+      setDraft("");
+      onSendQuestion(spec.name);
+      return;
+    }
+    setDraft(`${spec.name} `);
+    setSlashDismissed(true);
+    textareaRef.current?.focus();
+  };
 
   const toggleSql = (id: string) => {
     setOpenSql((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -107,7 +257,7 @@ export function AgentPanel({
     if (threadRef.current) {
       threadRef.current.scrollTop = threadRef.current.scrollHeight;
     }
-  }, [messages, loading]);
+  }, [messages, loading, progress]);
 
   const submitDraft = () => {
     const q = draft.trim();
@@ -123,17 +273,30 @@ export function AgentPanel({
           <Sparkles size={13} style={{ color: "var(--accent)" }} />
           AI AGENT
         </h2>
-        {messages.length > 0 && (
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onClearChat}
+              data-tooltip="Clear chat history"
+              data-tooltip-pos="bottom-end"
+              aria-label="Clear chat"
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
-            onClick={onClearChat}
-            title="Clear chat"
-            aria-label="Clear chat"
+            onClick={onHideAgent}
+            data-tooltip="Hide AI Agent"
+            data-tooltip-pos="bottom-end"
+            aria-label="Hide AI Agent"
           >
-            <Trash2 size={13} />
+            <PanelRightClose size={14} />
           </button>
-        )}
+        </div>
       </div>
 
       <div className="agent-thread" ref={threadRef}>
@@ -153,6 +316,29 @@ export function AgentPanel({
                   {prompt}
                 </button>
               ))}
+            </div>
+            <div className="starter-hints">
+              <div className="starter-hints-title">SLASH COMMANDS</div>
+              <div className="starter-hints-grid">
+                {COMMAND_HINTS.map((hint) => (
+                  <button
+                    key={hint.cmd}
+                    type="button"
+                    className="hint-pill"
+                    onClick={() => {
+                      if (hint.cmd === "/model" || hint.cmd === "/schema" || hint.cmd === "/help") {
+                        onSendQuestion(hint.cmd);
+                      } else {
+                        setDraft(`${hint.cmd} `);
+                        textareaRef.current?.focus();
+                      }
+                    }}
+                  >
+                    <code>{hint.cmd}</code>
+                    <span>{hint.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -253,12 +439,7 @@ export function AgentPanel({
           );
         })}
 
-        {loading && (
-          <div className="msg-assistant">
-            <div className="skeleton-bar" style={{ width: "60%", marginBottom: 8 }} />
-            <div className="skeleton-bar" style={{ width: "92%" }} />
-          </div>
-        )}
+        {loading && <AgentProcessingCard progress={progress} />}
       </div>
 
       <form
@@ -268,57 +449,98 @@ export function AgentPanel({
           submitDraft();
         }}
       >
+        {showSlashMenu && (
+          <div className="slash-menu" role="listbox" aria-label="Slash commands">
+            {slashMatches.map((spec, idx) => (
+              <button
+                key={spec.name}
+                type="button"
+                role="option"
+                aria-selected={idx === slashIndex}
+                className={`slash-item ${idx === slashIndex ? "active" : ""}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applySlashChoice(spec, true);
+                }}
+              >
+                <span className="slash-usage">{spec.usage}</span>
+                <span className="slash-desc">{spec.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="chatbox-shell">
           <textarea
+            ref={textareaRef}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (showSlashMenu) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashIndex((i) => (i + 1) % slashMatches.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                  return;
+                }
+                if (e.key === "Tab") {
+                  e.preventDefault();
+                  const choice = slashMatches[slashIndex];
+                  if (choice) applySlashChoice(choice, false);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSlashDismissed(true);
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  const choice = slashMatches[slashIndex];
+                  if (choice && draft.trim() !== choice.name) {
+                    applySlashChoice(choice, true);
+                    return;
+                  }
+                  submitDraft();
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 submitDraft();
               }
             }}
-            placeholder="Ask AI Agent about your database..."
+            placeholder="Ask AI Agent or type / for commands..."
             aria-label="Ask AI Agent"
             rows={2}
           />
-          <label className="write-toggle">
-            <input
-              type="checkbox"
-              checked={allowWriteProposal}
-              onChange={(e) => onToggleWriteProposal(e.target.checked)}
-            />
-            <span>Propose writes (human approval required)</span>
-          </label>
           <div className="chatbox-foot">
-            <div className="chatbox-model-picker">
-              <select
-                className="model-select"
-                aria-label="Select AI model"
-                value={activeProfileId}
-                onChange={(e) => onSelectProfile(e.target.value)}
-              >
-                <option value="">Server Default (.env)</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Configure endpoints and API keys"
-                aria-label="Configure models"
-                onClick={onOpenSettings}
-              >
-                <Settings size={13} />
+            <span
+              className={`mode-badge ${yoloMode ? "yolo" : "safe"}`}
+              data-tooltip={
+                yoloMode
+                  ? `YOLO mode active (${activeModelLabel}) — type /yolo off to disable`
+                  : `YOLO mode inactive (${activeModelLabel}) — type /yolo on to enable`
+              }
+              data-tooltip-pos="top"
+            >
+              <span className="mode-dot" aria-hidden="true" />
+              <span>{yoloMode ? "YOLO: ON" : "YOLO: OFF"}</span>
+            </span>
+            {loading ? (
+              <button type="button" className="btn-outline" onClick={onCancelAgent}>
+                <Square size={11} />
+                <span>Stop</span>
               </button>
-            </div>
-            <button type="submit" className="btn-run" disabled={loading || !draft.trim()}>
-              <Send size={12} />
-              <span>{loading ? "Thinking..." : "Send"}</span>
-            </button>
+            ) : (
+              <button type="submit" className="btn-run" disabled={!draft.trim()}>
+                <Send size={12} />
+                <span>Send</span>
+              </button>
+            )}
           </div>
         </div>
       </form>

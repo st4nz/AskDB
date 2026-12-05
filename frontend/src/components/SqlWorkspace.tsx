@@ -3,9 +3,9 @@ import CodeMirror from "@uiw/react-codemirror";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
-import { ArrowDown, ArrowUp, Check, Copy, Download, Network, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Download, FileSearch, Network, Play, Plus, Settings, ShieldAlert, Table2, X } from "lucide-react";
 import { downloadCsv, getNumericColumnIndices, sortRows } from "../tableUtils";
-import type { DbProfile, ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
+import type { DbProfile, ExplainPlanResult, FontSettings, ModelProfile, QueryResult, SchemaTable, WorkspaceTab } from "../types";
 import { ErDiagram } from "./ErDiagram";
 import { SettingsPanel } from "./SettingsPanel";
 import { TableViewer } from "./TableViewer";
@@ -19,6 +19,7 @@ interface Props {
   activeTabId: string;
   tables: SchemaTable[];
   result: QueryResult | null;
+  explainPlan: ExplainPlanResult | null;
   loading: boolean;
   error: string | null;
   pendingWriteSql: string | null;
@@ -28,12 +29,15 @@ interface Props {
   dbProfiles: DbProfile[];
   activeDbId: string;
   activeDbUrl: string | null;
+  fontSettings: FontSettings;
+  onChangeFontSettings: (next: FontSettings) => void;
   onResizeStart: () => void;
   onSelectTab: (id: string) => void;
   onAddTab: () => void;
   onCloseTab: (id: string) => void;
   onChangeSql: (sqlText: string) => void;
   onRunSql: (sqlText: string) => void;
+  onExplainSql: (sqlText: string) => void;
   onApproveWrite: (sqlText: string) => void;
   onCancelWrite: () => void;
   onOpenTableTab: (table: SchemaTable) => void;
@@ -51,6 +55,7 @@ export function SqlWorkspace({
   activeTabId,
   tables,
   result,
+  explainPlan,
   loading,
   error,
   pendingWriteSql,
@@ -60,12 +65,15 @@ export function SqlWorkspace({
   dbProfiles,
   activeDbId,
   activeDbUrl,
+  fontSettings,
+  onChangeFontSettings,
   onResizeStart,
   onSelectTab,
   onAddTab,
   onCloseTab,
   onChangeSql,
   onRunSql,
+  onExplainSql,
   onApproveWrite,
   onCancelWrite,
   onOpenTableTab,
@@ -83,6 +91,16 @@ export function SqlWorkspace({
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const activeSql = activeTab?.kind === "sql" ? activeTab.sql : "";
+
+  const sqlSchema = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const table of tables) {
+      const cols = table.columns.map((c) => c.name);
+      map[table.fullName] = cols;
+      map[table.name] = cols;
+    }
+    return map;
+  }, [tables]);
 
   const runKeymap = useMemo(
     () =>
@@ -177,6 +195,15 @@ export function SqlWorkspace({
             </button>
             <button
               type="button"
+              className="btn-outline"
+              disabled={loading || !activeSql.trim()}
+              onClick={() => onExplainSql(activeSql)}
+            >
+              <FileSearch size={13} />
+              <span>Explain</span>
+            </button>
+            <button
+              type="button"
               className="btn-run"
               disabled={loading || !activeSql.trim()}
               onClick={() => onRunSql(activeSql)}
@@ -196,6 +223,8 @@ export function SqlWorkspace({
           activeProfileId={activeProfileId}
           dbProfiles={dbProfiles}
           activeDbId={activeDbId}
+          fontSettings={fontSettings}
+          onChangeFontSettings={onChangeFontSettings}
           onSaveProfile={onSaveProfile}
           onDeleteProfile={onDeleteProfile}
           onSelectProfile={onSelectProfile}
@@ -212,7 +241,7 @@ export function SqlWorkspace({
               value={activeTab.sql}
               height="100%"
               theme={oneDark}
-              extensions={[sql({ dialect: PostgreSQL }), runKeymap]}
+              extensions={[sql({ dialect: PostgreSQL, schema: sqlSchema, defaultSchema: "public" }), runKeymap]}
               onChange={(val) => onChangeSql(val)}
               basicSetup={{
                 lineNumbers: true,
@@ -233,7 +262,11 @@ export function SqlWorkspace({
             <div className="results-head">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="results-title">
-                  {result ? `RESULTS (${result.rows.length} rows)` : "RESULTS"}
+                  {explainPlan
+                    ? "EXECUTION PLAN"
+                    : result
+                      ? `RESULTS (${result.rows.length} rows)`
+                      : "RESULTS"}
                 </span>
                 <div className="segmented" role="group" aria-label="Result view mode">
                   <button
@@ -301,10 +334,14 @@ export function SqlWorkspace({
 
               {!loading && error && <div className="msg-error">{error}</div>}
 
-              {!loading && !error && !result && !pendingWriteSql && (
+              {!loading && !error && !result && !explainPlan && !pendingWriteSql && (
                 <p className="text-muted-note">
                   Run a read-only SQL query (⌘/Ctrl + Enter), click a table icon in Explorer to browse/edit rows, or ask the AI Agent.
                 </p>
+              )}
+
+              {!loading && !error && explainPlan && (
+                <pre className="msg-sql" style={{ marginTop: 0 }}>{explainPlan.plan}</pre>
               )}
 
               {!loading && !error && result && result.columns.length === 0 && result.rowcount !== undefined && (
