@@ -1,4 +1,4 @@
-# Text-to-SQL Agent
+# AskDB
 
 FastAPI + Postgres service evolving into an **Agentic MCP Data Analyst** (safe SQL execution, schema intelligence, self-healing query loop, automated evals, and MCP integration).
 
