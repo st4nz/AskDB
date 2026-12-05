@@ -265,6 +265,28 @@ def execute_readonly_query(
     }
 
 
+def explain_readonly_sql(
+    database_url: str,
+    sql: str,
+    *,
+    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+) -> dict:
+    """Return the Postgres EXPLAIN plan for a validated read-only query without mutating data."""
+    if timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
+    safe_sql = validate_readonly_sql(sql)
+    with psycopg.connect(database_url) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        with conn.cursor() as cur:
+            cur.execute(f"EXPLAIN {safe_sql}")
+            rows = cur.fetchall()
+    return {
+        "sql": safe_sql,
+        "plan": "\n".join(str(row[0]) for row in rows),
+    }
+
+
 def _parse_table_ref(table: str, schema: str = "public") -> tuple[str, str]:
     return table.split(".", 1) if "." in table else (schema, table)
 

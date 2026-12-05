@@ -1,4 +1,12 @@
-from app.rag import PgVectorSchemaStore, parse_schema_tables, retrieve_relevant_schema
+from types import SimpleNamespace
+
+from app.rag import (
+    PgVectorSchemaStore,
+    build_openai_embed_fn,
+    clear_embedding_cache,
+    parse_schema_tables,
+    retrieve_relevant_schema,
+)
 
 
 BIG_SCHEMA = "\n".join(
@@ -93,3 +101,33 @@ def test_pgvector_schema_store_indexes_and_searches(monkeypatch):
     ]
     assert any("CREATE EXTENSION IF NOT EXISTS vector" in q for q, _ in executed)
     assert any("<=>" in q for q, _ in executed)
+
+
+def test_build_openai_embed_fn_caches_repeated_texts(monkeypatch):
+    clear_embedding_cache()
+    calls = []
+
+    class FakeEmbeddings:
+        def create(self, *, model, input):
+            calls.append((model, list(input)))
+            return SimpleNamespace(
+                data=[SimpleNamespace(embedding=[float(len(text)), 1.0]) for text in input]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.embeddings = FakeEmbeddings()
+
+    monkeypatch.setattr("app.rag.OpenAI", FakeClient)
+    settings = SimpleNamespace(openai_api_key="k", openai_base_url=None)
+    embed_fn = build_openai_embed_fn(settings, model="text-embed-test")
+
+    first = embed_fn(["users", "orders"])
+    second = embed_fn(["orders", "products"])
+
+    assert first == [[5.0, 1.0], [6.0, 1.0]]
+    assert second == [[6.0, 1.0], [8.0, 1.0]]
+    assert calls == [
+        ("text-embed-test", ["users", "orders"]),
+        ("text-embed-test", ["products"]),
+    ]

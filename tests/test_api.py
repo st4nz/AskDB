@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -249,7 +250,7 @@ def test_root_serves_web_playground():
     r = client.get("/")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
-    assert "Text-to-SQL Agent" in r.text
+    assert "AskDB" in r.text
 
 
 def test_schema_endpoint_returns_schema(monkeypatch):
@@ -592,3 +593,261 @@ def test_import_csv_endpoint_imports_and_returns_summary(monkeypatch):
     )
     assert r.status_code == 200
     assert r.json() == {"table": "public.scores", "columns": ["name", "score"], "rows_imported": 2}
+
+
+def _parse_sse_events(body: str) -> list[dict]:
+    events = []
+    for frame in body.strip().split("\n\n"):
+        lines = [line[5:].lstrip() for line in frame.splitlines() if line.startswith("data:")]
+        if lines:
+            events.append(json.loads("\n".join(lines)))
+    return events
+
+
+def test_query_stream_emits_stages_tokens_result_and_done(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+
+    stream_queue = iter(
+        [
+            [
+                SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="SELECT id "))], usage=None),
+                SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="FROM users"))], usage=None),
+                SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(prompt_tokens=8, completion_tokens=4, total_tokens=12),
+                ),
+            ],
+            [
+                SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content='{"answer": "Found 1 user.", '))],
+                    usage=None,
+                ),
+                SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content='"followups": ["Count?"]}'))],
+                    usage=None,
+                ),
+            ],
+        ]
+    )
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return iter(next(stream_queue))
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: {"columns": ["id"], "rows": [[1]]},
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/query/stream",
+        json={"question": "list users", "explain": True, "include_telemetry": True},
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+
+    events = _parse_sse_events(r.text)
+    stages = [e["stage"] for e in events if e["type"] == "stage"]
+    assert stages == ["thinking", "crafting", "evaluating", "distilling"]
+    assert "".join(e["delta"] for e in events if e["type"] == "sql_delta") == "SELECT id FROM users"
+    result_ev = next(e for e in events if e["type"] == "result")
+    assert result_ev["sql"] == "SELECT id FROM users"
+    assert result_ev["rows"] == [[1]]
+    assert result_ev["telemetry"]["total_tokens"] == 12
+    assert "".join(e["delta"] for e in events if e["type"] == "answer_delta") == "Found 1 user."
+    done_ev = next(e for e in events if e["type"] == "done")
+    assert done_ev["answer"] == "Found 1 user."
+    assert done_ev["followups"] == ["Count?"]
+
+
+def test_query_stream_emits_error_event_on_upstream_failure(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.get_schema",
+        lambda db: (_ for _ in ()).throw(psycopg.OperationalError("down")),
+    )
+
+    client = TestClient(app)
+    r = client.post("/query/stream", json={"question": "list users"})
+    assert r.status_code == 200
+    events = _parse_sse_events(r.text)
+    err_ev = next(e for e in events if e["type"] == "error")
+    assert err_ev["status"] == 503
+    assert err_ev["detail"] == "Database unavailable"
+
+
+def test_sql_explain_endpoint_returns_plan_and_rejects_mutations(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.main.explain_readonly_sql",
+        lambda db, sql: {"sql": sql, "plan": "Index Scan on users"},
+    )
+
+    client = TestClient(app)
+    r = client.post("/sql/explain", json={"sql": "SELECT id FROM users"})
+    assert r.status_code == 200
+    assert r.json() == {"sql": "SELECT id FROM users", "plan": "Index Scan on users"}
+
+
+def test_query_stream_forwards_history_turns_to_llm(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+    captured_messages = []
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            captured_messages.append(kwargs["messages"])
+            return iter(
+                [
+                    SimpleNamespace(
+                        choices=[SimpleNamespace(delta=SimpleNamespace(content="SELECT id FROM users LIMIT 5"))],
+                        usage=None,
+                    )
+                ]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda db, sql: {"columns": ["id"], "rows": [[1]]},
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/query/stream",
+        json={
+            "question": "top 5 only",
+            "history": [
+                {"role": "user", "content": "list users"},
+                {"role": "assistant", "content": "SELECT id FROM users"},
+            ],
+        },
+    )
+    assert r.status_code == 200
+    assert any(m["content"] == "list users" for m in captured_messages[0])
+    assert any(m["content"] == "SELECT id FROM users" for m in captured_messages[0])
+
+
+def test_query_stream_returns_friendly_refusal_for_out_of_scope_question(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id int)")
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return iter(
+                [
+                    SimpleNamespace(
+                        choices=[
+                            SimpleNamespace(
+                                delta=SimpleNamespace(
+                                    content="OUT_OF_SCOPE: Politics trivia is outside this database."
+                                )
+                            )
+                        ],
+                        usage=None,
+                    )
+                ]
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr("app.agent.OpenAI", FakeClient)
+    monkeypatch.setattr(
+        "app.main.execute_readonly_query",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("DB must not be queried")),
+    )
+    monkeypatch.setattr(
+        "app.main.summarize_results",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Summarizer must not run")),
+    )
+
+    client = TestClient(app)
+    r = client.post("/query/stream", json={"question": "who is pm of india", "explain": True})
+    assert r.status_code == 200
+    events = _parse_sse_events(r.text)
+    result_ev = next(e for e in events if e["type"] == "result")
+    done_ev = next(e for e in events if e["type"] == "done")
+    assert result_ev["sql"] == ""
+    assert result_ev["rows"] == []
+    assert "public.users" in done_ev["answer"]
+
+
+def test_query_yolo_mode_auto_executes_validated_write_and_blocks_ddl(monkeypatch):
+    monkeypatch.setattr(
+        "app.main.get_settings",
+        lambda: SimpleNamespace(
+            database_url="db", openai_api_key="k", openai_model="m", openai_base_url=None
+        ),
+    )
+    monkeypatch.setattr("app.main.get_schema", lambda db: "public.users(id integer PK, email text)")
+    executed_writes = []
+    monkeypatch.setattr(
+        "app.main.execute_write_query",
+        lambda db, sql: executed_writes.append(sql) or {"sql": sql, "rowcount": 1, "columns": [], "rows": []},
+    )
+    monkeypatch.setattr(
+        "app.main.propose_sql",
+        lambda *args, **kwargs: "UPDATE users SET email = 'z@co.com' WHERE id = 1",
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/query/stream",
+        json={
+            "question": "change user 1 email to z@co.com",
+            "allow_write_proposal": True,
+            "auto_execute_writes": True,
+        },
+    )
+    assert r.status_code == 200
+    events = _parse_sse_events(r.text)
+    result_ev = next(e for e in events if e["type"] == "result")
+    done_ev = next(e for e in events if e["type"] == "done")
+    assert executed_writes == ["UPDATE users SET email = 'z@co.com' WHERE id = 1"]
+    assert result_ev["rowcount"] == 1
+    assert "YOLO mode executed" in done_ev["answer"]
+
+    monkeypatch.setattr("app.main.propose_sql", lambda *args, **kwargs: "DROP TABLE users")
+    r_bad = client.post(
+        "/query",
+        json={"question": "drop users", "allow_write_proposal": True, "auto_execute_writes": True},
+    )
+    assert r_bad.status_code == 400

@@ -10,6 +10,7 @@ from app.db import (
     delete_table_row,
     execute_readonly_query,
     execute_write_query,
+    explain_readonly_sql,
     get_column_samples,
     get_schema,
     get_table_rows,
@@ -571,3 +572,45 @@ def test_import_csv_table_rejects_bad_table_name_or_empty_csv():
         import_csv_table("postgresql://db", "bad; DROP TABLE users", "a,b\n1,2\n")
     with pytest.raises(ValueError, match="empty"):
         import_csv_table("postgresql://db", "valid_tbl", "")
+
+
+def test_explain_readonly_sql_runs_explain_in_readonly_transaction(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        def execute(self, sql):
+            statements.append(sql)
+
+        def fetchall(self):
+            return [("Seq Scan on users  (cost=0.00..1.01 rows=1 width=4)",)]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConn:
+        def execute(self, sql):
+            statements.append(sql)
+
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("app.db.psycopg.connect", lambda url: FakeConn())
+
+    res = explain_readonly_sql("postgresql://db", "SELECT id FROM users;")
+    assert res["sql"] == "SELECT id FROM users"
+    assert "Seq Scan on users" in res["plan"]
+    assert statements[0] == "SET TRANSACTION READ ONLY"
+    assert "statement_timeout" in statements[1]
+    assert statements[2] == "EXPLAIN SELECT id FROM users"
+
+    with pytest.raises(ValueError):
+        explain_readonly_sql("postgresql://db", "DELETE FROM users WHERE id = 1")

@@ -1,8 +1,54 @@
 from collections.abc import Callable
 import math
 import re
+import time as _time
 
+from openai import OpenAI
 import psycopg
+
+DEFAULT_EMBED_MODEL = "text-embedding-3-small"
+_EMBED_CACHE: dict[tuple[str, str, str], tuple[float, list[float]]] = {}
+
+
+def clear_embedding_cache() -> None:
+    _EMBED_CACHE.clear()
+
+
+def build_openai_embed_fn(
+    settings,
+    *,
+    model: str = DEFAULT_EMBED_MODEL,
+    ttl_seconds: int = 300,
+) -> Callable[[list[str]], list[list[float]]]:
+    """Build a cached OpenAI-compatible embedding function for schema retrieval."""
+    base_url = getattr(settings, "openai_base_url", None) or ""
+    api_key = getattr(settings, "openai_api_key", None) or ""
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        now = _time.monotonic()
+        results: dict[str, list[float]] = {}
+        missing: list[str] = []
+        for text in texts:
+            key = (base_url, model, text)
+            cached = _EMBED_CACHE.get(key)
+            if cached is not None and (ttl_seconds <= 0 or now - cached[0] < ttl_seconds):
+                results[text] = cached[1]
+            elif text not in results and text not in missing:
+                missing.append(text)
+
+        if missing:
+            client = OpenAI(api_key=api_key, base_url=base_url or None, timeout=15.0)
+            resp = client.embeddings.create(model=model, input=missing)
+            for item, vec in zip(missing, [d.embedding for d in resp.data]):
+                results[item] = vec
+                if ttl_seconds > 0:
+                    _EMBED_CACHE[(base_url, model, item)] = (now, vec)
+
+        return [results[t] for t in texts]
+
+    return embed
 
 
 def parse_schema_tables(schema_text: str) -> list[dict]:
